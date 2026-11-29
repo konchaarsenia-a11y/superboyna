@@ -2318,9 +2318,10 @@ async function handleActionInner_(action, params, env, url, ctx) {
       sheetsMode: sheetsModeLabel_(env),
       sheetsFinishOnly: isSheetsFinishOnly_(env),
       weekCloseSheets: "d1-then-finishFullWeek-fromD1Close",
-      // ceh-pack-h1 + t602u pack markers; preview may override tip via PREVIEW_MARKER.
+      // ceh-pack + move-nocut-note-h1 + t602u; preview tip via PREVIEW_MARKER.
       deployMarker: [
-        String((env && env.PREVIEW_MARKER) || "ceh-pack-h1"),
+        String((env && env.PREVIEW_MARKER) || "move-nocut-note-h1"),
+        "ceh-pack-h1",
         "ceh-move-nocut-h1",
         "ceh-cut-finish-h1",
         "courier-notgot-h1",
