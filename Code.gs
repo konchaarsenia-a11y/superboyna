@@ -3879,14 +3879,13 @@ function handleSubmitGoodboyTry(json, callback, fromPost) {
     sh.appendRow([when, name, phone, pet, note, source]);
     try {
       // v71116013: ключ gb_lead (дефолт — владельцы) + общий чат как раньше
+      /* bot-msgs-h1 G8: заявка с сайта — пуш из Worker; GAS только лист */
       var gbText = "🐾 GOOD BOY · заявка с сайта\n" +
         name + " · " + phone +
         "\nПитомец: " + pet +
         (note ? ("\n" + (note.length > 3200 ? note.slice(0, 3200) + "…" : note)) : "");
-      var gbIds = notifyRecipientsWithChat_("gb_lead");
-      for (var gi = 0; gi < gbIds.length; gi++) {
-        try { telegramSendText_(gbIds[gi], gbText); } catch (eG1) {}
-      }
+      /* bot-msgs-h1 G8: пуш gb_lead шлёт Worker, не GAS */
+      var gbIds = [];
     } catch (eTg) {}
     var ok = { status: "ok", message: "saved" };
     return fromPost ? jsonpText(callback, ok) : jsonp(callback, ok);
@@ -7666,18 +7665,8 @@ function notifyWarehouseBuyUrgent_(pack, header) {
     props.setProperty("WH_BUY_NUDGE_AT", String(Date.now()));
   } catch (eP) {}
 
-  var text = "🚨 " + String(header || "СРОЧНО · дефицит сырья") + "\n\n" + composeWarehouseBuyMessage_(pack);
-  var ids = [];
-  // v71116013: ключ wh_buy (дефолт: owner/manager/logistics/all + персональные оверрайды)
-  try { ids = notifyRecipients_("wh_buy") || []; } catch (eS) { ids = []; }
-  if (!ids.length) {
-    // как раньше: общий чат только если лично некому (выключатель NOTIFY_CHAT_ENABLED)
-    var chat = notifyChatId_();
-    if (chat) ids.push(chat);
-  }
-  for (var i = 0; i < ids.length; i++) {
-    try { telegramSendText_(ids[i], text); } catch (eT) {}
-  }
+  /* bot-msgs-h1 G5: Дозакуп / wh_buy шлёт Worker; GAS не дублирует */
+  return;
 }
 
 function listActiveStaffIdsForRoles_(roles) {
@@ -8709,13 +8698,7 @@ function handleTelegramUpdate_(update) {
               600
             );
           } catch (eCache) {}
-          telegramSendText_(
-            chat.id,
-            "✅ GBI: Telegram подключён.\n" +
-              "Имя: " + (name || "—") + "\n" +
-              "ID: " + from.id + "\n\n" +
-              "Вернись в приложение — вход подтянется сам."
-          );
+          /* bot-msgs-h1 G9/B8: не слать GBI connected из GAS */
           try {
             var tid = String(from.id);
             var existing = null;
@@ -8763,13 +8746,7 @@ function handleTelegramUpdate_(update) {
       if (!greet || !greet.text) {
         greet = { text: "Привет! ID: " + (from.id || "—") };
       }
-      var sent = null;
-      try {
-        if (greet.markup) sent = telegramSendMarkup_(chat.id, greet.text, greet.markup);
-      } catch (eMk) { sent = null; }
-      if (!sent || sent.ok === false) {
-        try { telegramSendText_(chat.id, greet.text); } catch (eTx) {}
-      }
+      /* bot-msgs-h1 G10/G11: старый /start и «не удалось проверить доступ» не слать из GAS (Worker stageG) */
       try { upsertCourier_(chat.id, name, from.username || ""); } catch (eUp) {}
       return;
     }
@@ -8781,7 +8758,7 @@ function handleTelegramUpdate_(update) {
       try {
         processAccessRequestFromUser_(from, name, chat.id, null);
       } catch (eReq) {
-        try { telegramSendText_(chat.id, "Не удалось отправить запрос. Попробуй ещё раз."); } catch (eTx2) {}
+        /* bot-msgs-h1 G12/G13: ошибку запроса шлёт Worker */
       }
       return;
     }
@@ -8906,11 +8883,7 @@ function notifyWeekFinished_(actorTid, weekKey, result) {
     "Новый Пн: " + String((result && result.mondayDate) || "") + "\n\n" +
     "Кнопка «Завершить неделю» у всех скрыта.\n" +
     "Дальше общий шаг — «Подтянуть из месяца».";
-  // v71116013: ключ week_done (+ общий чат), автору не шлём
-  var ids = notifyRecipientsWithChat_("week_done", null, { exclude: by });
-  for (var i = 0; i < ids.length; i++) {
-    try { telegramSendText_(ids[i], text); } catch (e1) {}
-  }
+  /* bot-msgs-h1 G4: «Неделя завершена» шлёт Worker/D1, не GAS */
 }
 
 function notifyOwnersAccessRequest_(telegramId, name, username) {
@@ -11051,15 +11024,8 @@ function sendDeficitPushForRow_(rowValues) {
 }
 
 function notifyOutNextStock_(info) {
-  var day = String((info && info.day) || "");
-  var item = String((info && info.name) || "");
-  var text = "❗ Заканчивается запас\nДень: " + day + "\nПозиция: " + item +
-    "\n\nНа текущую нарезку хватает, на следующую — уже нет. Закупите заранее.";
-  // v71116013: только по ключу out_next (+ общий чат)
-  var participants = notifyRecipientsWithChat_("out_next");
-  for (var i = 0; i < participants.length; i++) {
-    try { telegramSendMarkup_(participants[i], text, null); } catch (eSend) {}
-  }
+  /* bot-msgs-h1 G2: out_next шлёт Worker; GAS не дублирует */
+  return;
 }
 
 function tickCuttingDeficit_() {
@@ -15120,16 +15086,8 @@ function notifyCuttersVolumeIncrease_(deliveryDate, client, lines) {
     "Клиент: " + client + "\n\n" +
     lines.join("\n") +
     "\n\nПравка менее чем за 12ч до конца дня подготовки.";
-  // v71116013: ключ cut_increase; CUTTER_TELEGRAM_IDS — доп. получатели (если не выключили себе)
-  var extra = [];
-  try {
-    extra = String(PropertiesService.getScriptProperties().getProperty("CUTTER_TELEGRAM_IDS") || "")
-      .split(/[,;\s]+/).map(function (s) { return String(s || "").trim(); }).filter(Boolean);
-  } catch (eX) {}
-  var ids = notifyRecipientsWithChat_("cut_increase", extra);
-  for (var i = 0; i < ids.length; i++) {
-    try { telegramSendText_(ids[i], text); } catch (e) {}
-  }
+  /* bot-msgs-h1 G3: cut_increase шлёт Worker; GAS не дублирует */
+  return;
 }
 
 function getCutterNotifyChatIds_() {
@@ -17697,7 +17655,7 @@ function handleSetAccessRole(json, callback, fromPost) {
     status,
     (json.timezone != null ? json.timezone : (existing && existing.timezone))
   );
-  try { telegramSendText_(target, "Вам назначена роль: " + role); } catch (e) {}
+  /* bot-msgs-h1 G6: роль шлёт Worker, не GAS */
   var ok = { status: "success", telegramId: target, role: role, access: status };
   return fromPost ? jsonpText(callback, ok) : jsonp(callback, ok);
 }
@@ -33144,22 +33102,12 @@ function tickBpSurveyReminders_() {
 }
 
 /**
- * Принудительная рассылка due-опросников (игнор окна 9–21).
- * action=forceSurveyRemind&nick=zzz_test (nick опционально).
+ * bot-msgs-h1 B15: ручной forceSurveyRemind убран (отправка + действие).
+ * Крон B14 = Worker stageNSurvey_ / tickBpSurveyReminders_ (force:false).
  */
 function handleForceSurveyRemind(json, callback, fromPost) {
-  json = json || {};
-  try {
-    var out = runBpSurveyReminders_({
-      force: true,
-      nick: String(json.nick || json.client || "").trim()
-    });
-    out.status = "success";
-    return fromPost ? jsonpText(callback, out) : jsonp(callback, out);
-  } catch (e) {
-    var bad = { status: "error", message: String(e) };
-    return fromPost ? jsonpText(callback, bad) : jsonp(callback, bad);
-  }
+  var bad = { status: "error", message: "forceSurveyRemind_removed" };
+  return fromPost ? jsonpText(callback, bad) : jsonp(callback, bad);
 }
 
 function runBpSurveyReminders_(opts) {
@@ -34477,17 +34425,7 @@ function handleSaveDeferred_(json, callback, fromPost) {
     var skipAck = json.skipAck === true || json.skipAck === "1" || json.skipAck === 1 ||
       payloadObj.skipAck === true || payloadObj.skipAck === "1";
     if (!silentRemind && !skipAck) {
-    try {
-      var whenLabel = Utilities.formatDate(when, Session.getScriptTimeZone() || "Europe/Minsk", "dd.MM HH:mm") +
-        " (по времени таблицы / Минск)";
-      var toLabelAck = remindPersonLabel_(targetTid, targetName);
-      var ack =
-        "⏰ Напоминание поставлено\n" +
-        title +
-        "\nКогда: " + whenLabel +
-        "\nКому: " + (targetTid === tid ? "себе" : toLabelAck);
-      telegramSendText_(tid, ack);
-    } catch (eAck) {}
+    /* bot-msgs-h1 G7: не слать «Напоминание поставлено» из GAS */
     }
   } else if (payloadObj && typeof payloadObj === "object") {
     // опциональное напоминание к «На потом» / «В отложенное» (mode order|pp|retail)
@@ -34901,16 +34839,8 @@ function handleNotifyMissedDelivery_(json, callback, fromPost) {
       web_app: { url: appUrl }
     }]]
   };
-  // v71116013: ключ missed_delivery, автору не шлём (общий чат здесь и раньше не дублировался)
-  var ids = notifyRecipients_("missed_delivery", null, { exclude: tid });
+  /* bot-msgs-h1 G1: пуш «Не получил» шлёт Worker, не GAS */
   var sent = 0;
-  for (var n = 0; n < ids.length; n++) {
-    if (tid && String(ids[n]) === tid) continue;
-    try {
-      var res = telegramSendMarkup_(ids[n], text, markup);
-      if (res && res.ok) sent++;
-    } catch (eS) {}
-  }
 
   var okOut = {
     status: "success",

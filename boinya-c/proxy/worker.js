@@ -1145,7 +1145,8 @@ const AUTH_TAB_RULES = [
   { re: /^(saveSubscription|moveSubscription|deleteSubscription|deleteSubscriptionBatch)$/i, tabs: AUTH_TABS_ORDERS },
   { re: /^unlockSubs$/i, tabs: ["subsScreen", "subDetailScreen"] },
   { re: /^(saveTemplate|deleteTemplate)$/i, tabs: ["templatesScreen.texts", "orderScreen"] },
-  { re: /^(saveSurvey|deleteSurvey|deleteSurveyBatch|repairSurveys|forceSurveyRemind|applyBpSurveyChoice|previewBpTick)$/i, tabs: ["templatesScreen", "orderScreen", "clientsScreen", "subsScreen", "subDetailScreen"] },
+  /* bot-msgs-h1 B15: forceSurveyRemind убран */
+  { re: /^(saveSurvey|deleteSurvey|deleteSurveyBatch|repairSurveys|applyBpSurveyChoice|previewBpTick)$/i, tabs: ["templatesScreen", "orderScreen", "clientsScreen", "subsScreen", "subDetailScreen"] },
   {
     re: /^(calcPrice|calcPpFact|getPpFactCost|getPpOrderSuggest|migratePpToRaw26Scheme|getRetailPriceList)$/i,
     tabs: ["orderScreen", "clientsScreen", "priceScreen", "subsScreen", "subDetailScreen", "retailPriceScreen", "partnerHubScreen"]
@@ -2318,9 +2319,10 @@ async function handleActionInner_(action, params, env, url, ctx) {
       sheetsMode: sheetsModeLabel_(env),
       sheetsFinishOnly: isSheetsFinishOnly_(env),
       weekCloseSheets: "d1-then-finishFullWeek-fromD1Close",
-      // ceh-pack + move-nocut-note-h1 + t602u; preview tip via PREVIEW_MARKER.
+      // bot-msgs-h1 tip + prior pack markers; preview tip via PREVIEW_MARKER.
       deployMarker: [
-        String((env && env.PREVIEW_MARKER) || "move-nocut-note-h1"),
+        String((env && env.PREVIEW_MARKER) || "bot-msgs-h1"),
+        "move-nocut-note-h1",
         "ceh-pack-h1",
         "ceh-move-nocut-h1",
         "ceh-cut-finish-h1",
@@ -7775,6 +7777,44 @@ async function parkMissedDeliveryD1_(params, env, proxied) {
     await putSnap_(env, "listDeferred", list);
   } catch (eDef) {}
 
+  /* bot-msgs-h1 G1: пуш менеджеру «Не получил» + «Открыть перенос» (не дублировать с GAS) */
+  let notified = 0;
+  try {
+    const actorTid = String((params && (params._actorTid || params.telegramId)) || "").trim();
+    const reason = String(params.reason || "не получил");
+    const creatorName = String(params.createdByName || "");
+    const dateText = dateIso || dateRaw || day || "";
+    const basketPreview = (basket || []).slice(0, 8).map(function (x) {
+      const nm = String((x && (x.name || x.main)) || "").trim();
+      const v = x && (x.val != null ? x.val : x.value);
+      return nm ? nm + (v != null && v !== "" ? " " + v : "") : "";
+    }).filter(Boolean);
+    const text =
+      "🚚 Не получил доставку\n" +
+      "Клиент: " + nick + "\n" +
+      "Тип: " + (segment || "—") + "\n" +
+      "День: " + (day || dateText) + " · " + dateText + "\n" +
+      "Причина: " + reason + "\n" +
+      (creatorName ? "От курьера: " + creatorName + "\n" : "") +
+      (basketPreview.length ? "Состав: " + basketPreview.join(", ") + "\n" : "") +
+      "\nВ Переносах у менеджера, пока не выставят новую дату.";
+    const appUrl = "https://konchaarsenia-a11y.github.io/superboyna/boinya-c/next.html?xfer=" + encodeURIComponent(xferId) + "&v=bot-msgs";
+    const markup = { inline_keyboard: [[{ text: "📂 Открыть перенос", web_app: { url: appUrl } }]] };
+    let ids = [];
+    try {
+      ids = await appendNotifyGroup_(env, await notifyRecipientsWorker_(env, "missed_delivery", [], { exclude: actorTid }));
+    } catch (eIds) {
+      ids = [];
+    }
+    for (let n = 0; n < ids.length; n++) {
+      if (actorTid && String(ids[n]) === actorTid) continue;
+      try {
+        const r = await telegramSendTextWorker_(env, ids[n], text, markup);
+        if (r && r.ok) notified++;
+      } catch (eS) {}
+    }
+  } catch (eN) {}
+
   return {
     status: "success",
     id: xferId,
@@ -7788,7 +7828,8 @@ async function parkMissedDeliveryD1_(params, env, proxied) {
     note: note,
     matchKey: String(params.matchKey || mk || ""),
     noCut: noCut,
-    deployMarker: "courier-notgot-h1"
+    notified: notified,
+    deployMarker: "bot-msgs-h1|courier-notgot-h1"
   };
 }
 
@@ -11681,6 +11722,8 @@ async function applyCuttingFlagToSnap_(params, env, proxied) {
     }
   }
   const items = Array.isArray(snap.items) ? snap.items.slice() : [];
+  const prevOut =
+    patchedPrevOutNext_(items, params);
   const patched = patchCuttingItemsFlags_(items, params, proxied);
   snap.items = patched.items;
   snap.fromGas = false;
@@ -11706,7 +11749,93 @@ async function applyCuttingFlagToSnap_(params, env, proxied) {
       await persistCuttingFlagsTable_(env, day, [patched.item]);
     }
   } catch (eTbl) {}
+  /* bot-msgs-h1 G2: out_next — пуш «Заканчивается запас» */
+  try {
+    if (patched.found && patched.item && toBool_(patched.item.outNext) && !prevOut) {
+      await notifyOutNextStockD1_(env, { day: day, name: patched.item.name || params.name || "" });
+    }
+  } catch (eOut) {}
   return Object.assign({ status: "success", wrote: patched.found ? 1 : 0, row: patched.row }, snap);
+}
+
+function patchedPrevOutNext_(items, params) {
+  params = params || {};
+  const wantName = cutNameKey_(params.name || "");
+  const rowNum = Number(params.row);
+  for (let i = 0; i < (items || []).length; i++) {
+    const it = items[i];
+    if (!it) continue;
+    if (wantName && cutNameKey_(it.name) === wantName) return toBool_(it.outNext);
+    if (!wantName && rowNum && Number(it.row) === rowNum) return toBool_(it.outNext);
+  }
+  return false;
+}
+
+async function notifyOutNextStockD1_(env, info) {
+  const day = String((info && info.day) || "");
+  const item = String((info && info.name) || "");
+  const text =
+    "❗ Заканчивается запас\nДень: " +
+    day +
+    "\nПозиция: " +
+    item +
+    "\n\nНа текущую нарезку хватает, на следующую — уже нет. Закупите заранее.";
+  let ids = [];
+  try {
+    ids = await appendNotifyGroup_(env, await notifyRecipientsWorker_(env, "out_next"));
+  } catch (e) {
+    ids = [];
+  }
+  for (let i = 0; i < ids.length; i++) {
+    try { await telegramSendTextWorker_(env, ids[i], text, null); } catch (eS) {}
+  }
+}
+
+async function notifyCutIncreaseD1_(env, deliveryDate, client, lines) {
+  /* bot-msgs-h1 G3 */
+  if (!lines || !lines.length) return;
+  const text =
+    "Срочно: увеличение объёма нарезки\n" +
+    "Доставка: " + String(deliveryDate || "") + "\n" +
+    "Клиент: " + String(client || "") + "\n\n" +
+    lines.join("\n") +
+    "\n\nПравка менее чем за 12ч до конца дня подготовки.";
+  let ids = [];
+  try {
+    ids = await appendNotifyGroup_(env, await notifyRecipientsWorker_(env, "cut_increase"));
+  } catch (e) {
+    ids = [];
+  }
+  for (let i = 0; i < ids.length; i++) {
+    try { await telegramSendTextWorker_(env, ids[i], text, null); } catch (eS) {}
+  }
+}
+
+async function notifyWarehouseBuyD1_(env, pack, header) {
+  /* bot-msgs-h1 G5 */
+  if (!pack || !pack.deficits || !pack.deficits.length) return;
+  // антиспам: один пуш на набор SKU раз в 45 мин (как GAS)
+  try {
+    const sig = (pack.deficits || [])
+      .map(function (d) {
+        return String(d.row != null ? d.row : d.name || "") + ":" + String(d.deficit != null ? d.deficit : d.need || "");
+      })
+      .join("|");
+    const prev = (await getSnapRaw_(env, "wh_buy_nudge")) || {};
+    const at = Number(prev.at || 0) || 0;
+    if (String(prev.sig || "") === sig && Date.now() - at < 45 * 60 * 1000) return;
+    await putSnap_(env, "wh_buy_nudge", { sig: sig, at: Date.now() });
+  } catch (eP) {}
+  const text = "🚨 " + String(header || "СРОЧНО · дефицит сырья") + "\n\n" + composeWarehouseBuyMessageFromPlanD1_(pack);
+  let ids = [];
+  try {
+    ids = await appendNotifyGroup_(env, await notifyRecipientsWorker_(env, "wh_buy"));
+  } catch (e) {
+    ids = [];
+  }
+  for (let i = 0; i < ids.length; i++) {
+    try { await telegramSendTextWorker_(env, ids[i], text, null); } catch (eS) {}
+  }
 }
 
 function overlayCuttingKeepFlags_(newItems, prevItems, sameDate, dropUnmatchedFlags) {
@@ -12457,15 +12586,19 @@ function mailTrackToken_() {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 }
 
-/** Inline «Оплатил / Не оплатил» для напоминания оплаты почтой (@boyniaGB_bot). */
+/** Inline «Оплатил / Не оплатил / В ожидании» для напоминания оплаты почтой (@boyniaGB_bot). */
 function mailPayMarkupD1_(token) {
+  /* bot-msgs-h1 B21: третья кнопка «В ожидании» */
   const tok = String(token || "").trim();
   if (!tok) return null;
   return {
-    inline_keyboard: [[
-      { text: "✅ Оплатил", callback_data: ("mpay:y:" + tok).slice(0, 64) },
-      { text: "❌ Не оплатил", callback_data: ("mpay:n:" + tok).slice(0, 64) }
-    ]]
+    inline_keyboard: [
+      [
+        { text: "✅ Оплатил", callback_data: ("mpay:y:" + tok).slice(0, 64) },
+        { text: "❌ Не оплатил", callback_data: ("mpay:n:" + tok).slice(0, 64) }
+      ],
+      [{ text: "⏳ В ожидании", callback_data: ("mpay:w:" + tok).slice(0, 64) }]
+    ]
   };
 }
 
@@ -14362,6 +14495,7 @@ async function upsertOrderRow_(env, row, opts) {
 /**
  * Снимок состава ДО upsert. GAS notify «увеличение нарезки» берёт priorBasket,
  * а не пустую запись на новой дате. Адрес/телефон/note/дата сами не шлют алерт.
+ * bot-msgs-h1 G3: также текущий day/date — правка объёма в тот же день.
  */
 async function attachPriorBasketForVolumeNotify_(params, env) {
   if (!params || !env || !env.DB) return params;
@@ -14369,34 +14503,126 @@ async function attachPriorBasketForVolumeNotify_(params, env) {
   const oldDate =
     coerceDateIso_(params.oldDate || params.fromDate || params.previousDate || params.prevDate || "") ||
     "";
+  const curDate =
+    coerceDateIso_(params.date || params.dateIso || params.newDate || params.deliveryDate || "") || "";
   const oldDay = String(params.oldDay || params.editDay || "").trim();
+  const curDay = String(params.day || "").trim();
   const edit = String(params.editClient || params.originalClient || "").trim();
-  if (!oldDate && !oldDay && !edit) return params;
   const client = edit || String(params.client || "").trim();
   if (!client) return params;
   const mk = normalizeMatchKey_(params.matchKey || client);
   const clientLow = client.toLowerCase();
   let row = null;
   try {
-    if (oldDate) {
+    const dateKeys = [oldDate, curDate].filter(Boolean);
+    for (let di = 0; di < dateKeys.length; di++) {
       row = await env.DB.prepare(
         "SELECT basket_json FROM orders WHERE status = 'active' AND date_iso = ? AND (match_key = ? OR lower(client) = ?) ORDER BY updated_at DESC LIMIT 1"
       )
-        .bind(oldDate, mk, clientLow)
+        .bind(dateKeys[di], mk, clientLow)
         .first();
+      if (row && row.basket_json) break;
     }
-    if ((!row || !row.basket_json) && oldDay) {
-      row = await env.DB.prepare(
-        "SELECT basket_json FROM orders WHERE status = 'active' AND day_name = ? AND (match_key = ? OR lower(client) = ?) ORDER BY updated_at DESC LIMIT 1"
-      )
-        .bind(oldDay, mk, clientLow)
-        .first();
+    if (!row || !row.basket_json) {
+      const dayKeys = [oldDay, curDay].filter(Boolean);
+      for (let ki = 0; ki < dayKeys.length; ki++) {
+        row = await env.DB.prepare(
+          "SELECT basket_json FROM orders WHERE status = 'active' AND day_name = ? AND (match_key = ? OR lower(client) = ?) ORDER BY updated_at DESC LIMIT 1"
+        )
+          .bind(dayKeys[ki], mk, clientLow)
+          .first();
+        if (row && row.basket_json) break;
+      }
     }
   } catch (ePrior) {
     return params;
   }
   if (row && row.basket_json) params.priorBasket = row.basket_json;
   return params;
+}
+
+/** bot-msgs-h1 G3: окно «поздно» = меньше 12ч до конца дня подготовки D−1. */
+function isLateChangeForDeliveryD1_(deliveryIso, now) {
+  const iso = coerceDateIso_(deliveryIso) || String(deliveryIso || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const end = new Date(iso + "T00:00:00+03:00");
+  if (isNaN(end.getTime())) return false;
+  const windowStart = new Date(end.getTime() - 12 * 60 * 60 * 1000);
+  const t = now instanceof Date ? now : new Date();
+  return t.getTime() >= windowStart.getTime();
+}
+
+function basketCanonPartsD1_(it) {
+  const nameRaw = String((it && (it.name || it.main)) || "").trim();
+  let name = "";
+  try {
+    name = catalogAliasNameD1_(nameRaw);
+  } catch (eN) {
+    name = "";
+  }
+  name = String(name || nameRaw)
+    .toUpperCase()
+    .replace(/Ё/g, "Е")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\s*ШТ\.?$/i, "")
+    .trim();
+  let sub = String((it && it.sub) || "")
+    .toUpperCase()
+    .replace(/Ё/g, "Е")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\s*\+\s*/g, "+");
+  if (!name) return { key: "", label: "" };
+  return { key: name + "|" + sub, label: name + (sub ? " / " + sub : "") };
+}
+
+function basketTotalsMapD1_(basket) {
+  const map = Object.create(null);
+  (basket || []).forEach(function (it) {
+    const val = Number(it && (it.val != null ? it.val : it.value)) || 0;
+    if (val <= 0) return;
+    const parts = basketCanonPartsD1_(it);
+    if (!parts.key) return;
+    if (!map[parts.key]) map[parts.key] = { qty: 0, label: parts.label };
+    map[parts.key].qty += val;
+  });
+  return map;
+}
+
+function formatBasketDeltaD1_(n) {
+  const x = Math.round((Number(n) || 0) * 1000) / 1000;
+  if (Math.abs(x - Math.round(x)) < 1e-6) return String(Math.round(x));
+  return String(x);
+}
+
+function diffBasketIncreaseD1_(oldBasket, newBasket) {
+  const a = basketTotalsMapD1_(oldBasket);
+  const b = basketTotalsMapD1_(newBasket);
+  const lines = [];
+  Object.keys(b).forEach(function (k) {
+    const prev = a[k] ? a[k].qty : 0;
+    const next = b[k].qty || 0;
+    if (next > prev + 1e-6) {
+      const label = (b[k] && b[k].label) || k;
+      const unit = isPieceSkuNameD1_(label) || /шт/i.test(label) ? "шт" : "г";
+      lines.push("+" + formatBasketDeltaD1_(next - prev) + " " + unit + " · " + label);
+    }
+  });
+  return lines;
+}
+
+async function maybeNotifyCutIncreaseAfterSave_(params, env, basketArr, deliveryIso) {
+  /* bot-msgs-h1 G3 */
+  try {
+    if (!env || !basketArr || !basketArr.length) return;
+    const prior = parseBasket_(params && params.priorBasket);
+    const lines = diffBasketIncreaseD1_(prior || [], basketArr);
+    if (!lines.length) return;
+    const iso = coerceDateIso_(deliveryIso) || String(deliveryIso || "").slice(0, 10);
+    if (!isLateChangeForDeliveryD1_(iso, new Date())) return;
+    await notifyCutIncreaseD1_(env, iso, String((params && params.client) || ""), lines);
+  } catch (eCut) {}
 }
 
 function orderRowDateIso_(row) {
@@ -14877,6 +15103,10 @@ async function saveOrder_(params, env, asBooking) {
       await refreshViewDateSnap_(env, dateIso);
     } catch (eRefSave) {}
   }
+  let outDateIso = dateIso || (day ? (await dayDateInfo_(env, day)).iso : "") || "";
+  try {
+    await maybeNotifyCutIncreaseAfterSave_(params, env, basketArr, outDateIso);
+  } catch (eVol) {}
   return {
     status: "success",
     sandbox: true,
@@ -14886,7 +15116,7 @@ async function saveOrder_(params, env, asBooking) {
     calendarOnly: !day && !!dateIso,
     dateOnWeek: dateOnWeek,
     day: day || "",
-    dateIso: dateIso || (day ? (await dayDateInfo_(env, day)).iso : "") || "",
+    dateIso: outDateIso,
     id: id,
     segment: segSave,
     source: srcSave,
@@ -16989,29 +17219,39 @@ async function notifyMailTrackAndRemind_(params, env, ctxInfo) {
   const ids = await mailTrackNotifyIds_(env);
   const label = mail === "euro" ? "Европочта" : mail === "bel" ? "Белпочта" : "Почта";
   const copy = mailTrackClientTextD1_(track);
+  /* bot-msgs-h1 B23: без кнопки Instagram; ник — HTML-ссылка через stageNNickLink_/stageNIgHref_ */
+  const nickHtml = stageNNickLink_(client || "—");
   const text =
     "📦 " + label + "\n" +
-    "Клиент: " + (client || "—") + "\n" +
+    "Клиент: " + nickHtml + "\n" +
     (params.day ? "День: " + params.day + "\n" : "") +
     "Трек: " + track + "\n\n" +
     "Текст клиенту (скопируйте в Instagram):\n" +
     copy;
-  const markup = {
-    inline_keyboard: [[{ text: "Instagram клиента", url: instagramUrlForNick_(client) }]]
-  };
   let sentN = 0;
   for (let i = 0; i < ids.length; i++) {
     try {
-      const r = await telegramSendTextWorker_(env, ids[i], text, markup);
+      const r = await telegramSendTextWorker_(env, ids[i], text, null, { parse_mode: "HTML" });
       if (r && r.ok) sentN++;
     } catch (eSend) {}
   }
+  /* bot-msgs-h1 B24: фото наклейки — не глотать ошибку sendPhoto; слишком большое — предупредить */
   const photo = String((params && params.photoBase64) || "").trim();
-  if (photo && photo.length < 700000) {
-    for (let p = 0; p < ids.length; p++) {
-      try {
-        await telegramSendPhotoWorker_(env, ids[p], photo, "Наклейка · " + (client || ""));
-      } catch (ePh) {}
+  let photoOk = 0;
+  let photoErr = "";
+  if (photo) {
+    if (photo.length >= 700000) {
+      photoErr = "photo_too_large";
+    } else {
+      for (let p = 0; p < ids.length; p++) {
+        try {
+          const pr = await telegramSendPhotoWorker_(env, ids[p], photo, "Наклейка · " + (client || ""));
+          if (pr && pr.ok) photoOk++;
+          else photoErr = String((pr && (pr.description || pr.error_code)) || "sendPhoto_failed");
+        } catch (ePh) {
+          photoErr = String((ePh && ePh.message) || ePh || "sendPhoto_throw");
+        }
+      }
     }
   }
   const remindAt = mailPayRemindAtMs_(Date.now());
@@ -17093,7 +17333,15 @@ async function notifyMailTrackAndRemind_(params, env, ctxInfo) {
       remindAt: remindAt
     });
   } catch (eFin) {}
-  return { sent: sentN, reminded: reminded, token: token };
+  /* bot-msgs-h1 B24: photoAttached даже если barcode на клиенте не прочитался */
+  return {
+    sent: sentN,
+    reminded: reminded,
+    token: token,
+    photoAttached: !!(photo && photo.length),
+    photoOk: photoOk,
+    photoErr: photoErr || ""
+  };
 }
 
 async function telegramAnswerCallbackWorker_(env, callbackId, text) {
@@ -17186,21 +17434,24 @@ async function markMailPayDeferredDoneD1_(env, token, paid) {
 }
 
 /**
- * Callback mpay:y|n:token — та же отметка paid, что setDelivered / курьер.
- * Сообщение в Telegram правим, кнопки снимаем.
+ * Callback mpay:y|n|w:token — оплатил / не оплатил / в ожидании.
+ * y|n: та же отметка paid, что setDelivered / курьер; кнопки снимаем.
+ * w: bot-msgs-h1 B21 — правим текст, ставим повтор через 2 дня, без закрытия paid.
  */
 async function fulfillMailPay_(params, env) {
   const raw = String((params && params.data) || (params && params.token) || "").trim();
-  const m = raw.match(/^mpay:([yn]):(.+)$/i) || raw.match(/^([yn]):(.+)$/i);
-  const paid = m ? (String(m[1]).toLowerCase() === "y" ? "yes" : "no") : "";
-  const token = m ? String(m[2] || "").trim() : String((params && params.token) || "").replace(/^mpay:[yn]:/i, "").trim();
+  const m = raw.match(/^mpay:([ynw]):(.+)$/i) || raw.match(/^([ynw]):(.+)$/i);
+  const kind = m ? String(m[1]).toLowerCase() : "";
+  const paid = kind === "y" ? "yes" : kind === "n" ? "no" : "";
+  const waiting = kind === "w";
+  const token = m ? String(m[2] || "").trim() : String((params && params.token) || "").replace(/^mpay:[ynw]:/i, "").trim();
   const cb = String((params && params.callbackQueryId) || "").trim();
   const cq = params && params.callbackQuery;
   async function toast(text) {
     if (!cb) return;
     try { await telegramAnswerCallbackWorker_(env, cb, text); } catch (eT) {}
   }
-  if (!token || (paid !== "yes" && paid !== "no")) {
+  if (!token || (!waiting && paid !== "yes" && paid !== "no")) {
     await toast("Нет данных");
     return { status: "error", message: "bad_payload", answered: !!cb };
   }
@@ -17213,6 +17464,83 @@ async function fulfillMailPay_(params, env) {
   const client = String(rec.client || "").trim();
   const iso = coerceDateIso_(rec.dateIso || "") || String(rec.dateIso || "");
   const mk = normalizeMatchKey_(rec.matchKey || client);
+  /* bot-msgs-h1 B21: «В ожидании» — посылка в пути / не забрана; повтор через 2 дня */
+  if (waiting) {
+    const who = cq && cq.from
+      ? [cq.from.first_name, cq.from.last_name].filter(Boolean).join(" ").trim()
+      : "";
+    const baseText =
+      String((params && params.messageText) || "").trim() ||
+      ("Оплата почтой\nКлиент: " + (client || "—") + "\nТрек: " + String(rec.track || "") + "\nПрошло 2 дня. Клиент оплатил?");
+    const newText =
+      baseText.replace(/\nПрошло 2 дня\. Клиент оплатил\?\s*$/, "") +
+      "\n\n⏳ В ожидании" +
+      (who ? (" · " + who) : "") +
+      "\nПовтор через 2 дня.";
+    const msgW = cq && cq.message;
+    if (msgW && msgW.chat && msgW.message_id) {
+      try {
+        await telegramEditMessageTextWorker_(
+          env,
+          msgW.chat.id,
+          msgW.message_id,
+          newText,
+          mailPayMarkupD1_(token)
+        );
+      } catch (eEdW) {}
+    }
+    const remindAt = mailPayRemindAtMs_(Date.now());
+    const payText =
+      "Оплата почтой\nКлиент: " +
+      (client || "—") +
+      "\nТрек: " +
+      String(rec.track || "") +
+      "\nПрошло 2 дня. Клиент оплатил?";
+    const tid = String((cq && cq.from && cq.from.id) || (params && params.telegramId) || "").trim();
+    if (tid) {
+      const id = ("mailpay_" + token + "_w" + String(Date.now()).slice(-4)).slice(0, 80);
+      const payload = {
+        mode: "remind",
+        title: payText,
+        remindAtMs: remindAt,
+        targetTelegramId: tid,
+        forTelegramId: tid,
+        track: String(rec.track || ""),
+        mailPayCheck: true,
+        mailPayText: payText,
+        mailTrackToken: token,
+        client: client,
+        matchKey: mk,
+        dateIso: iso,
+        skipAck: "1"
+      };
+      try {
+        await saveDeferredD1_(
+          {
+            id: id,
+            telegramId: tid,
+            mode: "remind",
+            title: payText,
+            clientNick: client,
+            client: client,
+            status: "open",
+            remindAtMs: remindAt,
+            remindAt: new Date(remindAt).toISOString(),
+            targetTelegramId: tid,
+            skipAck: "1",
+            payload: payload
+          },
+          env
+        );
+      } catch (eDefW) {}
+    }
+    try {
+      rec.waitingAt = new Date().toISOString();
+      await putSnap_(env, "mailTrack:" + token, rec);
+    } catch (eRecW) {}
+    await toast("В ожидании · повтор через 2 дня");
+    return { status: "success", waiting: true, token: token, client: client, answered: !!cb };
+  }
   const aliases = matchKeyAliases_(mk).concat(matchKeyAliases_(client));
   if (iso) {
     try { await stampOrderPaidOnDateD1_(env, iso, aliases, paid); } catch (ePaid) {}
@@ -22722,7 +23050,8 @@ async function handleCutover_(a, params, env, ctx) {
       return sendCourierRouteD1_(params, env, a);
     }
     if (/^forceSurveyRemind$/i.test(a)) {
-      return forceSurveyRemindD1_(params, env, ctx);
+      /* bot-msgs-h1 B15: ручной forceSurveyRemind убран (крон B14 остаётся) */
+      return { status: "error", message: "forceSurveyRemind_removed", cutover: true };
     }
     /* t516u-clients #10: выбор опросника ПП/вторая неделя/отказ. */
     if (/^applyBpSurveyChoice$/i.test(a)) {
@@ -28842,6 +29171,17 @@ async function mutateAccess_(action, params, env) {
           customTabs: authParseTabs_(person.customTabs),
           cachedAt: new Date().toISOString()
         });
+        /* bot-msgs-h1 G6: «Вам назначена роль» из Worker (тумблер access не режет DM цели) */
+        if (action === "setAccessRole" && params && params.role != null) {
+          try {
+            await telegramSendTextWorker_(
+              env,
+              tid,
+              "Вам назначена роль: " + String(params.role),
+              null
+            );
+          } catch (eRole) {}
+        }
       }
     } catch (eAcc) {}
   }
@@ -31545,6 +31885,12 @@ async function warehousePreviewD1_(params, env, ctx) {
       try {
         await putSnap_(env, "warehousePreview", Object.assign({}, out, { cachedAt: new Date().toISOString() }));
       } catch (eS) {}
+      /* bot-msgs-h1 G5: live-дефицит → wh_buy (антиспам внутри) */
+      try {
+        if ((pack.deficits || []).length) {
+          await notifyWarehouseBuyD1_(env, pack, "СРОЧНО · дефицит сырья по плану недели");
+        }
+      } catch (eWh) {}
       return out;
     }
   } catch (eComp) {}
@@ -33975,8 +34321,9 @@ async function handleGoodboyTelegramWebhook_(request, env, ctx) {
       points: [{ id: "test", name: "тест", networkId: "net_varka" }]
     };
   }
+  /* bot-msgs-h1 П9–П11: ответы/рассылку не шлём; согласие в snap пишем как раньше */
   const saved = await partnerRememberBroadcastReply_(env, rec, parsed.choice);
-  try { await partnerAnswerCallback_(env, cq.id, saved.already ? "Ответ уже записан" : "Записали"); } catch (eC) {}
+  try { await partnerAnswerCallback_(env, cq.id, ""); } catch (eC) {}
   try { await partnerClearKeyboard_(env, chatId, msg.message_id); } catch (eK) {}
   if (!saved.already) {
     const consent = parsed.choice === "paid" ? "accepted" : "declined";
@@ -33986,20 +34333,9 @@ async function handleGoodboyTelegramWebhook_(request, env, ctx) {
         await putSnap_(env, "partnerListAdmin", Object.assign({}, admin, { cachedAt: new Date().toISOString(), _d1TouchedAt: Date.now() }));
       } catch (eS) {}
     }
-    const reply = parsed.choice === "paid" ? PARTNER_VARKA_BROADCAST_REPLY_PAID_ : PARTNER_VARKA_BROADCAST_REPLY_NO_;
-    try {
-      const sentReply = await telegramSendPartnerBot_(env, chatId || tid, reply);
-      console.log("varka broadcast reply", JSON.stringify({
-        ok: !!(sentReply && sentReply.ok),
-        error_code: sentReply && sentReply.error_code,
-        description: sentReply && sentReply.description
-      }));
-    } catch (eR) {
-      console.log("varka broadcast reply error", String((eR && eR.message) || eR));
-    }
     console.log("partnerBroadcastCallback", JSON.stringify({
       status: "success",
-      message: "d1",
+      message: "d1_no_reply",
       paidConsent: consent,
       points: (rec.points || []).length,
       fromGas: false
@@ -35747,155 +36083,7 @@ async function stageNBpLifecycle_(env, opts) {
   };
 }
 
-async function forceSurveyRemindD1_(params, env, ctx) {
-  if (!hasTelegramToken_(env) && String((env && env.PREVIEW_ISOLATED) || "") !== "1") {
-    const live = await gasProxy_("forceSurveyRemind", params || {}, env, { write: true });
-    if (live && typeof live === "object") {
-      live.cutover = true;
-      live.fromGas = true;
-      live.fromD1 = false;
-      live.telegramCanon = "sheets-fallback";
-    }
-    return live || { status: "error", message: "no_token", cutover: true };
-  }
-  const onlyNick = String((params && (params.nick || params.client)) || "").trim();
-  const today = todayIsoMinskD1_();
-  const sentKey = "bp_survey_remind_" + today;
-  let already = {};
-  try {
-    already = (await getSnapRaw_(env, sentKey)) || {};
-    if (already && already.map) already = already.map;
-  } catch (eA) {
-    already = {};
-  }
-  if (!already || typeof already !== "object") already = {};
-
-  let surveys = [];
-  try {
-    const snap = await getSnapRaw_(env, "listSurvey");
-    surveys = (snap && (snap.items || snap.surveys || snap.list)) || [];
-  } catch (eS) {
-    surveys = [];
-  }
-  if (!surveys.length) {
-    // cold
-    try {
-      const liveList = await gasProxy_("listSurvey", {}, env, { write: false });
-      if (liveList && liveList.status === "success") {
-        surveys = liveList.items || liveList.surveys || [];
-        try {
-          await putSnap_(env, "listSurvey", Object.assign({}, liveList, { cachedAt: new Date().toISOString() }));
-        } catch (eP) {}
-      }
-    } catch (eL) {}
-  }
-
-  let templates = [];
-  try {
-    const tpl =
-      (await getSnapRaw_(env, "listTemplates:survey")) || (await getSnapRaw_(env, "listTemplates"));
-    templates = (tpl && (tpl.items || tpl.templates || tpl.list)) || [];
-  } catch (eT) {
-    templates = [];
-  }
-
-  function tplBody(id, nick) {
-    const want = String(id || "").toLowerCase();
-    for (let i = 0; i < templates.length; i++) {
-      if (String(templates[i].id || "").toLowerCase() === want) {
-        return personalizeSurveyBodyD1_(templates[i].body || "", nick);
-      }
-    }
-    return "";
-  }
-
-  const sent = [];
-  const skipped = [];
-  for (let i = 0; i < surveys.length; i++) {
-    const obj = surveys[i] || {};
-    const nick = String(obj.nick || "").trim();
-    if (!nick) continue;
-    if (onlyNick && !nicksMatchLooseD1_(nick, onlyNick)) continue;
-    const st = String(obj.status || "").toLowerCase();
-    if (st && st !== "due" && st !== "planned" && st !== "open") {
-      skipped.push({ nick: nick, reason: "status:" + st });
-      continue;
-    }
-    const due = String(obj.dueDate || "").slice(0, 10);
-    if (due && due > today && !onlyNick) {
-      skipped.push({ nick: nick, reason: "due_future:" + due });
-      continue;
-    }
-    const tid = String(obj.ownerTelegramId || "").trim();
-    if (!tid) {
-      skipped.push({ nick: nick, reason: "no_target" });
-      continue;
-    }
-    const kindRawF = String(obj.kind || obj.templateId || "").toLowerCase();
-    const phaseF = /week2|w2/.test(kindRawF) ? "week2" : "week1";
-    const kindKey = phaseF === "week2" ? "survey_week2" : "survey_week1";
-    const dedupe = normalizeMatchKey_(nick) + "|" + kindKey + "|" + due + "|" + tid;
-    if (already[dedupe]) {
-      skipped.push({ nick: nick, reason: "already_day", tid: tid });
-      continue;
-    }
-    const body =
-      tplBody(obj.templateId, nick) ||
-      tplBody(phaseF === "week2" ? "survey_final" : "survey_bp2", nick) ||
-      ("Опросник для " + nick + ": выбери исход ниже.");
-    const kindLabel = phaseF === "week2" ? "БП · 2-я неделя" : "БП · 1-я неделя";
-    const text =
-      "📋 Опросник · " +
-      kindLabel +
-      "\nКлиент: " +
-      nick +
-      "\n" +
-      (obj.stage ? "Этап: " + obj.stage + "\n" : "") +
-      "Дата: " +
-      (due || today) +
-      "\n⚡ forceSurveyRemind · worker\n\n" +
-      body;
-    let markup = null;
-    if (obj.id) {
-      const sid = String(obj.id).slice(0, 40);
-      const rows = phaseF === "week2"
-        ? [[{ text: "→ ПП", callback_data: ("svchoice:" + sid + ":pp").slice(0, 64) },
-            { text: "Отказ", callback_data: ("svchoice:" + sid + ":refuse").slice(0, 64) }],
-           [{ text: "✅ Отправлено", callback_data: ("svsent:" + sid).slice(0, 64) }]]
-        : [[{ text: "→ ПП", callback_data: ("svchoice:" + sid + ":pp").slice(0, 64) },
-            { text: "2-я нед.", callback_data: ("svchoice:" + sid + ":week2").slice(0, 64) }],
-           [{ text: "Отказ", callback_data: ("svchoice:" + sid + ":refuse").slice(0, 64) },
-            { text: "✅ Отправлено", callback_data: ("svsent:" + sid).slice(0, 64) }]];
-      markup = { inline_keyboard: rows };
-    }
-    const sendRes = await telegramSendTextWorker_(env, tid, text, markup);
-    already[dedupe] = 1;
-    sent.push({
-      nick: nick,
-      tid: tid,
-      id: obj.id || "",
-      ok: !!(sendRes && sendRes.ok !== false),
-      raw: sendRes
-    });
-  }
-
-  try {
-    await putSnap_(env, sentKey, Object.assign({}, already, { _savedAt: Date.now(), day: today }));
-  } catch (eSave) {}
-
-  return {
-    status: "success",
-    sent: sent,
-    skipped: skipped,
-    force: true,
-    cutover: true,
-    fromD1: true,
-    fromGas: false,
-    sandbox: false,
-    d1Verified: true,
-    telegramCanon: "worker"
-  };
-}
+/* bot-msgs-h1 B15: forceSurveyRemindD1_ удалён — ручной force убран; крон B14 = stageNSurvey_ */
 
 function nicksMatchLooseD1_(a, b) {
   const x = normalizeMatchKey_(a);
@@ -36430,44 +36618,22 @@ async function mutatePartnerD1_(action, params, env) {
   admin.notifyRecipients = Array.isArray(admin.notifyRecipients) ? admin.notifyRecipients.slice() : [];
 
   if (/^partnerVarkaBroadcast$/i.test(a)) {
+    /* bot-msgs-h1 П9–П11: рассылку убрали; согласия в снимках не трогаем */
     if (!partnerBroadcastOwnerOk_(params)) return { status: "error", message: "owner_only" };
-    let mode = String((params && params.mode) || "dry").trim().toLowerCase();
-    if (mode !== "test" && mode !== "live") mode = "dry";
     const pack = partnerVarkaBroadcastRecipients_(admin.access || [], admin.points || []);
-    const sent = [];
-    const failed = [];
-    if (mode === "test") {
-      const testTid = String((params && (params.testTelegramId || params.targetTelegramId)) || "").trim();
-      if (!/^\d{5,15}$/.test(testTid)) return { status: "error", message: "need_test_telegram_id" };
-      try {
-        await putSnap_(env, "partnerBroadcastTest", { telegramId: testTid, broadcastId: PARTNER_VARKA_BROADCAST_ID_, at: new Date().toISOString() });
-      } catch (eT) {}
-      const one = await partnerTelegramSendMarkup_(env, testTid, PARTNER_VARKA_BROADCAST_TEXT_, partnerVarkaBroadcastKeyboard_());
-      if (one && one.ok) sent.push(testTid);
-      else failed.push(testTid);
-    } else if (mode === "live") {
-      if (String((params && params.confirm) || "") !== "SEND_VARKA") {
-        return { status: "error", message: "need_confirm", tip: "Для боевой рассылки нужен confirm=SEND_VARKA" };
-      }
-      for (let i = 0; i < pack.recipients.length; i++) {
-        const rec = pack.recipients[i];
-        const res = await partnerTelegramSendMarkup_(env, rec.telegramId, PARTNER_VARKA_BROADCAST_TEXT_, partnerVarkaBroadcastKeyboard_());
-        if (res && res.ok) sent.push(rec.telegramId);
-        else failed.push(rec.telegramId);
-      }
-    }
     return {
       status: "success",
-      mode: mode,
-      dryRun: mode === "dry",
+      mode: "disabled",
+      dryRun: true,
       broadcastId: PARTNER_VARKA_BROADCAST_ID_,
       count: pack.recipients.length,
       recipients: pack.recipients,
       skipped: pack.skipped,
-      sent: sent,
-      failed: failed,
-      errors: failed,
-      sentCount: sent.length,
+      sent: [],
+      failed: [],
+      errors: [],
+      sentCount: 0,
+      message: "broadcast_disabled",
       d1Verified: true
     };
   }
@@ -40694,9 +40860,19 @@ async function botAccessRequest_(env, from, name, chatId, callbackId) {
   try { await stageNSetMeta_(env, "access_req_at:" + tid, String(Date.now())); } catch (eMark) {}
   try {
     await mutateAccess_("requestAccess", { telegramId: tid, targetId: tid, name: name, username: username }, env);
-  } catch (eMut) {}
+  } catch (eMut) {
+    /* bot-msgs-h1 G12: при сбое не отвечать «Запрос отправлен» */
+    if (callbackId) {
+      try { await telegramAnswerCallbackWorker_(env, callbackId, "Не удалось отправить запрос"); } catch (eFail) {}
+    }
+    if (chatId) {
+      try { await telegramSendTextWorker_(env, chatId, "Не удалось отправить запрос. Попробуй ещё раз.", null); } catch (eFail2) {}
+    }
+    return { kind: "access_req", sent: false, reply: "fail" };
+  }
   try { await botRememberChat_(env, from, name, { id: chatId, type: "private" }); } catch (eRem) {}
   let ids = [];
+  let notifyOk = 0;
   try {
     ids = await appendNotifyGroup_(env, await notifyRecipientsWorker_(env, "access_req"));
   } catch (eIds) {
@@ -40708,7 +40884,20 @@ async function botAccessRequest_(env, from, name, chatId, callbackId) {
     "\nНазначьте роль: Бойня → Заказы (удерживать вкладку) → Доступы → блок «Заявки».";
   for (let n = 0; n < ids.length; n++) {
     if (String(ids[n]) === tid) continue;
-    try { await telegramSendTextWorker_(env, ids[n], text, null); } catch (eN) {}
+    try {
+      const nr = await telegramSendTextWorker_(env, ids[n], text, null);
+      if (nr && nr.ok) notifyOk++;
+    } catch (eN) {}
+  }
+  /* bot-msgs-h1 G12 */
+  if (!notifyOk && !ids.length) {
+    if (callbackId) {
+      try { await telegramAnswerCallbackWorker_(env, callbackId, "Не удалось отправить запрос"); } catch (e8f) {}
+    }
+    if (chatId) {
+      try { await telegramSendTextWorker_(env, chatId, "Не удалось отправить запрос. Попробуй ещё раз.", null); } catch (e9f) {}
+    }
+    return { kind: "access_req", sent: false, reply: "fail" };
   }
   if (callbackId) {
     try { await telegramAnswerCallbackWorker_(env, callbackId, "Запрос отправлен"); } catch (e8) {}
@@ -40820,21 +41009,14 @@ async function stageGApplyUpdate_(env, update, opts) {
         } catch (eNat) {}
       }
       if (send) {
+        /* bot-msgs-h1 B8: не слать «GBI: Telegram подключён…»; native_auth_ + botEnsureGbiAccess_ оставляем */
         try { await botEnsureGbiAccess_(env, from, name, msg.chat); } catch (eAcc) {}
         try { await botRememberChat_(env, from, name, msg.chat); } catch (eCh) {}
-        try {
-          await telegramSendTextWorker_(
-            env,
-            msg.chat.id,
-            "GBI: Telegram подключён.\nИмя: " + (name || "—") + "\nID: " + (from.id || "—") + "\nВернись в приложение.",
-            null
-          );
-        } catch (eSend) {}
       }
       return {
         kind: "gbi",
-        sent: !!send,
-        reply: "GBI: Telegram подключён.\nИмя: " + (name || "—") + "\nID: " + (from.id || "—") + "\nВернись в приложение."
+        sent: false,
+        reply: ""
       };
     }
     const pack = await botLoadStart_(env, from, name);
@@ -43607,6 +43789,43 @@ async function closeWeekInD1_(params, env) {
       warehouse = { applied: false, reason: String((eWh && eWh.message) || eWh) };
     }
   }
+
+  /* bot-msgs-h1 G4: «Неделя завершена» из Worker (тумблер week_done) */
+  try {
+    const by = String((params && (params._actorTid || params.telegramId)) || "").trim();
+    let who = by || "владелец";
+    try {
+      const list = await getSnapRaw_(env, "listAccess");
+      const people = (list && list.people) || [];
+      for (let pi = 0; pi < people.length; pi++) {
+        if (String(people[pi].telegramId) === by) {
+          const nm = String(people[pi].name || "").trim();
+          const un = String(people[pi].username || "").trim();
+          who = nm || (un ? "@" + un : by);
+          if (nm && un) who = nm + " @" + un;
+          if (by) who = who + " (" + by + ")";
+          break;
+        }
+      }
+    } catch (eWho) {}
+    const text =
+      "✅ Неделя завершена\n" +
+      "Кто: " + who + "\n" +
+      "Ключ недели: " + String(plan.oldMonday || "") + "\n" +
+      "Новый Пн: " + String(plan.mondayDate || "") + "\n\n" +
+      "Кнопка «Завершить неделю» у всех скрыта.\n" +
+      "Дальше общий шаг — «Подтянуть из месяца».";
+    let ids = [];
+    try {
+      ids = await appendNotifyGroup_(env, await notifyRecipientsWorker_(env, "week_done", [], { exclude: by }));
+    } catch (eIds) {
+      ids = [];
+    }
+    for (let wi = 0; wi < ids.length; wi++) {
+      if (by && String(ids[wi]) === by) continue;
+      try { await telegramSendTextWorker_(env, ids[wi], text, null); } catch (e1) {}
+    }
+  } catch (eWeekN) {}
 
   return Object.assign(
     {

@@ -1196,33 +1196,50 @@
   }
 
   var lastTrackPhoto = "";
+  var trackPhotoPending = null; /* bot-msgs-h1 B24 */
 
   function stashTrackPhoto_(file) {
+    /* bot-msgs-h1 B24: сжимать крупное фото; не молча отбрасывать — toast при провале */
     lastTrackPhoto = "";
     if (!file || typeof Image === "undefined") return Promise.resolve("");
     return new Promise(function (resolve) {
       var img = new Image();
       var url = "";
-      try { url = URL.createObjectURL(file); } catch (eU) { resolve(""); return; }
+      try { url = URL.createObjectURL(file); } catch (eU) {
+        toast("Не удалось открыть фото");
+        resolve("");
+        return;
+      }
       img.onload = function () {
         var w = img.width || 1;
         var h = img.height || 1;
         var max = 1000;
         if (w > max) { h = Math.round(h * max / w); w = max; }
+        if (h > max) { w = Math.round(w * max / h); h = max; }
         var data = "";
+        var q = 0.6;
         try {
           var c = document.createElement("canvas");
           c.width = w;
           c.height = h;
           c.getContext("2d").drawImage(img, 0, 0, w, h);
-          data = c.toDataURL("image/jpeg", 0.6);
+          data = c.toDataURL("image/jpeg", q);
+          while (data && data.length >= 500000 && q > 0.35) {
+            q -= 0.1;
+            data = c.toDataURL("image/jpeg", q);
+          }
         } catch (eC) { data = ""; }
         try { URL.revokeObjectURL(url); } catch (eR) {}
-        if (data && data.length < 500000) lastTrackPhoto = data;
+        if (data && data.length < 500000) {
+          lastTrackPhoto = data;
+        } else {
+          toast("Фото слишком большое — сожмите или сделайте ближе");
+        }
         resolve(lastTrackPhoto);
       };
       img.onerror = function () {
         try { URL.revokeObjectURL(url); } catch (eR2) {}
+        toast("Не удалось загрузить фото");
         resolve("");
       };
       img.src = url;
@@ -1287,16 +1304,21 @@
           var picked = node.files && node.files[0];
           if (!picked) return;
           toast("Смотрю фото…");
-          stashTrackPhoto_(picked);
-          trackFromPhoto_(picked).then(function (code) {
-            var inp = el("nxTrack");
-            if (code && inp) {
-              inp.value = code;
-              toast("Код с фото");
-            } else {
-              toast("С фото код не прочитался — введите или вставьте");
-            }
-          });
+          /* bot-msgs-h1 B24: дождаться stash до «Доставлено»; показать, что фото приложено даже без штрихкода */
+          trackPhotoPending = stashTrackPhoto_(picked).then(function (stored) {
+            return trackFromPhoto_(picked).then(function (code) {
+              var inp = el("nxTrack");
+              if (code && inp) {
+                inp.value = code;
+                toast(stored ? "Код с фото · фото приложено" : "Код с фото");
+              } else if (stored) {
+                toast("Фото приложено · код введите вручную");
+              } else {
+                toast("С фото код не прочитался — введите или вставьте");
+              }
+              return stored;
+            });
+          }).finally(function () { trackPhotoPending = null; });
           return;
         }
         if (act === "track-ok") {
@@ -1305,8 +1327,16 @@
             toast("Введите трек-код");
             return;
           }
-          closeTop("ok");
-          done(v);
+          function finishOk() {
+            closeTop("ok");
+            done(v);
+          }
+          if (trackPhotoPending) {
+            toast("Ещё обрабатываю фото…");
+            trackPhotoPending.then(finishOk).catch(finishOk);
+            return;
+          }
+          finishOk();
           return;
         }
         if (prev) prev(act, node);

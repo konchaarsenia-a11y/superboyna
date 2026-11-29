@@ -65,7 +65,7 @@ test("courier-notgot-h1: openMissedParked + clear tombstone при park", () => 
   assert.ok(park > 0);
   const parkChunk = worker.slice(park, park + 6500);
   assert.match(parkChunk, /clearDeferredCancelTombstone_/);
-  assert.match(parkChunk, /deployMarker: "courier-notgot-h1"/);
+  assert.match(parkChunk, /deployMarker: "(?:bot-msgs-h1\|)?courier-notgot-h1"/);
   const ens = worker.indexOf("async function ensureCourierDay_");
   assert.ok(ens > 0);
   assert.match(worker.slice(ens, ens + 1800), /missedSeed|openMissedParkedAliasSet_/);
@@ -129,7 +129,8 @@ test("tg-dates-msg-h1: IG HTML-ссылки + текст клиенту без �
 });
 
 test("t602u deployMarker + VER 71125480", () => {
-  // после rebase: tip move-nocut-note-h1|ceh-pack-h1|…
+  // после rebase: tip bot-msgs-h1|move-nocut-note-h1|ceh-pack-h1|…
+  assert.match(worker, /bot-msgs-h1/);
   assert.match(worker, /move-nocut-note-h1/);
   assert.match(worker, /ceh-pack-h1/);
   assert.match(worker, /ceh-move-nocut-h1/);
