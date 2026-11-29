@@ -2319,9 +2319,11 @@ async function handleActionInner_(action, params, env, url, ctx) {
       sheetsMode: sheetsModeLabel_(env),
       sheetsFinishOnly: isSheetsFinishOnly_(env),
       weekCloseSheets: "d1-then-finishFullWeek-fromD1Close",
-      // assembler-keep-h1 / nocut-skip-cut-h1 tip + prior pack markers; preview tip via PREVIEW_MARKER.
+      // asm-move-fresh-h1 / cut-read-race-h1 tip + prior pack markers; preview tip via PREVIEW_MARKER.
       deployMarker: [
-        String((env && env.PREVIEW_MARKER) || "assembler-keep-h1"),
+        String((env && env.PREVIEW_MARKER) || "asm-move-fresh-h1"),
+        "cut-read-race-h1",
+        "assembler-keep-h1",
         "nocut-skip-cut-h1",
         "bot-msgs-h1",
         "move-nocut-note-h1",
@@ -4013,6 +4015,14 @@ async function listCuttingStaff_(params, env) {
   };
 }
 
+/** cut-read-race-h1: snap без позиций и без fromOrders — «дырка» после saveCuttingCutter. */
+function cuttingSnapIsHollow_(snap) {
+  if (!snap || typeof snap !== "object") return true;
+  if (snap.completion || snap.fromOrders || snap.fromGas || snap.fromCalendar) return false;
+  if (!Array.isArray(snap.items)) return true;
+  return snap.items.length === 0;
+}
+
 async function saveCuttingCutter_(params, env, ctx) {
   if (!(await ensureCuttingWage_(env))) return { status: "error", message: "нет базы" };
   const day = String((params && params.day) || "").trim();
@@ -4038,8 +4048,22 @@ async function saveCuttingCutter_(params, env, ctx) {
       "g = excluded.g, p = excluded.p, n = excluded.n, wage = excluded.wage, updated_at = excluded.updated_at"
   ).bind(iso, day, id, name, G, P, N, wage, now).run();
   if (day) {
-    const cut = (await getSnapRaw_(env, "cutting:" + day)) || { status: "success", day: day, items: [] };
+    /* cut-read-race-h1: не писать hollow {items:[]} — сначала план, потом cutter */
+    let cut = null;
+    try {
+      cut = await getSnapRaw_(env, "cutting:" + day);
+    } catch (eCutGet) {
+      cut = null;
+    }
+    if (cuttingSnapIsHollow_(cut)) {
+      try {
+        cut = (await rebuildCuttingDay_(env, day)) || cut;
+      } catch (eRebCut) {}
+    }
+    cut = cut || { status: "success", day: day, items: [], fromOrders: true };
     cut.cutter = { id: id, name: name, iso: iso, G: G, P: P, N: N, wage: wage };
+    cut.flagsTouchedAt = Date.now();
+    cut.deployMarker = "cut-read-race-h1";
     await putSnap_(env, "cutting:" + day, cut);
   }
   const ok = {
@@ -4052,7 +4076,8 @@ async function saveCuttingCutter_(params, env, ctx) {
     N: N,
     wage: wage,
     countsInCost: true,
-    countsInProfit: false
+    countsInProfit: false,
+    deployMarker: "cut-read-race-h1"
   };
   const gasParams = Object.assign({}, params || {}, { iso: iso, day: day, cutterId: id, cutterName: name, G: G, P: P, N: N, wage: wage });
   if (!sheetsOpsReadonly_(env)) {
@@ -7085,6 +7110,10 @@ async function dropClientFromOpsSnaps_(env, day, client, matchKey) {
       asm.clients = asm.clients.filter(keep_);
       asm.flagsTouchedAt = Date.now();
       await putSnap_(env, "assembly:" + day, asm);
+      /* asm-move-fresh-h1: сразу 3×N (в т.ч. 0/0), не ждать фоновый invalidate */
+      try {
+        await recountAssemblyWageForDay_(day, asm, env);
+      } catch (eWageDrop) {}
     }
   } catch (eA) {}
   // Лёгкий перенос не зовёт invalidateDays_. Нарезку исходного дня пересобрать без этого клиента.
@@ -7099,6 +7128,29 @@ async function dropClientFromOpsSnaps_(env, day, client, matchKey) {
       }
     } catch (eCutKeep) {}
   }
+}
+
+/**
+ * asm-move-fresh-h1: sync rebuild+ЗП сборки по дням переноса,
+ * чтобы getAssembly сразу видел N/wage (не 5–8с stale SWR/snap).
+ */
+async function refreshAssemblyDaysFresh_(env, days) {
+  const uniq = [];
+  (days || []).forEach(function (d) {
+    d = String(d || "").trim();
+    if (d && uniq.indexOf(d) < 0) uniq.push(d);
+  });
+  for (let i = 0; i < uniq.length; i++) {
+    const day = uniq[i];
+    try {
+      await rebuildAssemblyDay_(env, day);
+    } catch (eReb) {}
+    try {
+      const snap = await getSnapRaw_(env, "assembly:" + day);
+      if (snap) await recountAssemblyWageForDay_(day, snap, env);
+    } catch (eWage) {}
+  }
+  return { days: uniq, deployMarker: "asm-move-fresh-h1" };
 }
 
 function moveCutSpec_(params) {
@@ -14380,6 +14432,8 @@ async function getCutting_(params, env) {
       hit.session.finished
     );
     if ((!dateOk || staleDone) && !keepFinished) hit = null;
+    /* cut-read-race-h1: hollow после saveCuttingCutter не отдавать — пересобрать */
+    if (hit && cuttingSnapIsHollow_(hit) && !keepFinished) hit = null;
   }
   // partner-cut-plan-h1 preview: keepStale=1 отдаёт посаженный snap без Varka (скрин «до»).
   if (
@@ -14429,7 +14483,7 @@ async function getCutting_(params, env) {
   // struct d1-primary: план из orders; GAS-snap не приоритетнее.
   // Старый fromOrders-снимок не держим, если в нём меньше живых строк, чем на сборке.
   if (isCuttingStructD1PrimaryCanon_(env)) {
-    if (!behindAsm && !dupCut && hit && hit.fromOrders && !hit.fromCalendar) {
+    if (!behindAsm && !dupCut && hit && hit.fromOrders && !hit.fromCalendar && !cuttingSnapIsHollow_(hit)) {
       return finishHit_(hit);
     }
     try {
@@ -14437,7 +14491,12 @@ async function getCutting_(params, env) {
       if (rebuilt && rebuilt.status === "success" && Array.isArray(rebuilt.items) && rebuilt.items.length) {
         return finishHit_(rebuilt);
       }
+      /* cut-read-race-h1: rebuild с позициями предпочтительнее hollow hit */
+      if (rebuilt && rebuilt.status === "success" && !cuttingSnapIsHollow_(rebuilt)) {
+        return finishHit_(rebuilt);
+      }
     } catch (eRebS) {}
+    if (hit && !cuttingSnapIsHollow_(hit)) return finishHit_(hit);
     if (hit) return finishHit_(hit);
     return hit;
   }
@@ -16617,6 +16676,10 @@ async function moveClient_(params, env) {
       try {
         await touchArriveSnaps_(env, newDay, already, moveCutSpec_(params));
       } catch (eArr0) {}
+      /* asm-move-fresh-h1: даже alreadyMoved — свежая сборка/ЗП */
+      try {
+        await refreshAssemblyDaysFresh_(env, fromDays.concat([newDay]));
+      } catch (eFresh0) {}
       return {
         status: "success",
         sandbox: true,
@@ -16625,7 +16688,8 @@ async function moveClient_(params, env) {
         from: fromDays[0] || oldDay,
         to: newDay,
         newDate: newDate,
-        calendarOnly: false
+        calendarOnly: false,
+        deployMarker: "asm-move-fresh-h1"
       };
     }
   }
@@ -17111,6 +17175,10 @@ async function moveClient_(params, env) {
       } catch (eArr) {}
     }
   }
+  /* asm-move-fresh-h1: sync сборка+ЗП обоих дней в этом же запросе (light и heavy) */
+  try {
+    await refreshAssemblyDaysFresh_(env, invDays);
+  } catch (eAsmFresh) {}
   // calendar-only / даты: сбросить snap по датам (дёшево)
   try {
     if (oldDate) await delSnap_(env, "viewDate:" + oldDate);
@@ -17138,7 +17206,8 @@ async function moveClient_(params, env) {
     newDay: newDay,
     newDate: newDate,
     calendarOnly: !newDay && !!newDate,
-    d1Verified: true
+    d1Verified: true,
+    deployMarker: "asm-move-fresh-h1"
   };
 }
 

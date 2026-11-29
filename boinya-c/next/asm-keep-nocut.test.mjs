@@ -55,6 +55,7 @@ function fixture() {
     "unionCuttingKeepAssembly_",
     "countAssembledOrders_",
     "assemblyKeepAssembler_",
+    "cuttingSnapIsHollow_",
     "cutNameKey_",
     "isChewProductNameD1_",
     "isChewCrumbSourceD1_",
@@ -167,4 +168,25 @@ test("assembler-keep-h1: сценарий mutate — keep + 3×N после уд
     clients: afterClients.concat([{ name: "zzz_b", matchKey: "ZZZ_B", assembled: true }])
   });
   assert.equal(Math.round(3 * again * 100) / 100, 6);
+});
+
+test("asm-move-fresh-h1: sync refresh после move; последний Собран → 0", () => {
+  assert.match(workerSrc, /asm-move-fresh-h1/);
+  assert.match(workerSrc, /function refreshAssemblyDaysFresh_/);
+  assert.match(workerSrc, /await refreshAssemblyDaysFresh_\(env,\s*invDays\)/);
+  assert.match(workerSrc, /recountAssemblyWageForDay_\(day,\s*asm,\s*env\)/);
+  const last = fx.countAssembledOrders_({ clients: [] });
+  assert.equal(last, 0);
+  assert.equal(Math.round(3 * last * 100) / 100, 0);
+});
+
+test("cut-read-race-h1: hollow snap после saveCuttingCutter", () => {
+  assert.match(workerSrc, /cut-read-race-h1/);
+  assert.match(workerSrc, /function cuttingSnapIsHollow_/);
+  assert.match(workerSrc, /cuttingSnapIsHollow_\(hit\)/);
+  assert.equal(fx.cuttingSnapIsHollow_({ items: [], cutter: { id: "1" } }), true);
+  assert.equal(fx.cuttingSnapIsHollow_({ items: [], fromOrders: true }), false);
+  assert.equal(fx.cuttingSnapIsHollow_({ items: [{ name: "X", dry: 1 }], fromOrders: true }), false);
+  assert.equal(fx.cuttingSnapIsHollow_({ items: [], completion: { at: 1 } }), false);
+  assert.equal(fx.cuttingSnapIsHollow_(null), true);
 });
