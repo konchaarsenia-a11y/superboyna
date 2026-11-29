@@ -40,7 +40,7 @@ function weekdayMinsk(offset) {
 const DAY = weekdayMinsk(0);
 const NICK_A = "zzz_test_ceh12b_a";
 const NICK_B = "zzz_test_ceh12b_b";
-const VER = "71125479";
+const VER = "71125480";
 
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -286,6 +286,12 @@ const wage2 = asmAfter2 && asmAfter2.assembler && asmAfter2.assembler.wage;
 const n2 = asmAfter2 && asmAfter2.assembler && asmAfter2.assembler.N;
 step("after-2-assembled", { toggledA: t1, toggledB: t2, wage: wage2, N: n2, wage6Ui, bodySample: body6.slice(0, 400) });
 
+// После «все собраны» открыть подробный список, иначе checkbox скрыт.
+const more = page.locator('[data-act="pr-asm-more"]');
+if (await more.count()) {
+  await more.first().click({ force: true });
+  await page.waitForTimeout(1000);
+}
 const tUn = await toggleAssembled(NICK_B);
 await page.waitForTimeout(1500);
 await page.screenshot({ path: path.join(OUT, "ceh12b-wage-3.png"), fullPage: true });
@@ -294,7 +300,7 @@ const wage3Ui = /ЗП\s*3(\.0+)?\s*р/.test(body3) || /3\s*р\s*\(1×3\)/.test(b
 const asmAfter1 = await api("getAssembly", { day: DAY, force: "1", _: String(Date.now()) }, init);
 const wage1 = asmAfter1 && asmAfter1.assembler && asmAfter1.assembler.wage;
 const n1 = asmAfter1 && asmAfter1.assembler && asmAfter1.assembler.N;
-step("after-unmark", { toggled: tUn, wage: wage1, N: n1, wage3Ui });
+step("after-unmark", { toggled: tUn, wage: wage1, N: n1, wage3Ui, bodySample: body3.slice(0, 400) });
 
 await page.reload({ waitUntil: "domcontentloaded" });
 await page.waitForTimeout(2500);

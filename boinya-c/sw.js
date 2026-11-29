@@ -3,9 +3,9 @@
  * ВАЖНО: next.html / next/*.js / bridge / config — только сеть (no-store).
  * Старый cache-first + ignoreSearch залипал на мёртвом JS → delete/move / PP coef «не работают».
  */
-const SW_VER = "boinya-c-sw-v18-71125479"; /* ceh-pack-h1 + t602u */
-const SHELL = "boinya-c-shell-v18-71125479"; /* ceh-pack-h1 + t602u */
-const API_CACHE = "boinya-c-api-v18-71125479"; /* ceh-pack-h1 + t602u */
+const SW_VER = "boinya-c-sw-v18-71125480"; /* ceh-pack-h1 + t602u */
+const SHELL = "boinya-c-shell-v18-71125480"; /* ceh-pack-h1 + t602u */
+const API_CACHE = "boinya-c-api-v18-71125480"; /* ceh-pack-h1 + t602u */
 
 const PRECACHE = ["./sw.js"];
 

@@ -21577,7 +21577,12 @@ async function handleCutover_(a, params, env, ctx) {
           name: String((params && params.name) || ""),
           delivered: d1FlagRes && d1FlagRes.delivered,
           assembled: d1FlagRes && d1FlagRes.assembled,
-          printed: d1FlagRes && d1FlagRes.printed
+          printed: d1FlagRes && d1FlagRes.printed,
+          // ceh-pack-h1.12b: отдать пересчёт ЗП сборщика в UI
+          N: d1FlagRes && d1FlagRes.N,
+          wage: d1FlagRes && d1FlagRes.wage,
+          assembler: d1FlagRes && d1FlagRes.assembler,
+          deployMarker: (d1FlagRes && d1FlagRes.deployMarker) || undefined
         };
       }
       const gasP = gasProxy_(a, params, env, { write: true }).catch(function () {
