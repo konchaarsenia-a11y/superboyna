@@ -1389,15 +1389,24 @@
       var res = await api().apiPost(body);
       if (!res || (res.status !== "success" && res.status !== "sent_opaque")) throw new Error("save");
       // ceh-pack-h1.12b: сервер вернул пересчитанные N/wage после setAssembled.
-      if (patch.assembled !== undefined && res && (res.wage != null || res.N != null)) {
-        asmAssembler = Object.assign({}, asmAssembler || {}, {
-          N: res.N != null ? Number(res.N) || 0 : (asmAssembler && asmAssembler.N) || 0,
-          wage: res.wage != null ? res.wage : (asmAssembler && asmAssembler.wage) || 0
-        });
-        if (res.assembler) {
-          if (res.assembler.id) asmAssembler.id = res.assembler.id;
-          if (res.assembler.name) asmAssembler.name = res.assembler.name;
-          if (res.assembler.iso) asmAssembler.iso = res.assembler.iso;
+      if (patch.assembled !== undefined) {
+        if (res && (res.wage != null || res.N != null || res.assembler)) {
+          asmAssembler = Object.assign({}, asmAssembler || {}, {
+            N: res.N != null ? Number(res.N) || 0 : (asmAssembler && asmAssembler.N) || 0,
+            wage: res.wage != null ? res.wage : (asmAssembler && asmAssembler.wage) || 0
+          });
+          if (res.assembler) {
+            if (res.assembler.id) asmAssembler.id = res.assembler.id;
+            if (res.assembler.name) asmAssembler.name = res.assembler.name;
+            if (res.assembler.iso) asmAssembler.iso = res.assembler.iso;
+            if (res.assembler.N != null) asmAssembler.N = Number(res.assembler.N) || 0;
+            if (res.assembler.wage != null) asmAssembler.wage = res.assembler.wage;
+          }
+        } else {
+          try {
+            var snapWage = await api().apiGet({ action: "getAssembly", day: day, force: "1", _: String(Date.now()) }, { timeoutMs: 12000, cacheTtlMs: 0 });
+            if (snapWage && snapWage.assembler) asmAssembler = snapWage.assembler;
+          } catch (eW) {}
         }
         paintAsm();
       }
