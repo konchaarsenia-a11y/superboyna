@@ -117,6 +117,7 @@
     /* Telegram mobile: «Готово» часто даёт focusout без change — коммитим поле. */
     document.addEventListener("focusout", onFocusOut);
     bindKeyboard();
+    bindSwipeBlur(); /* client-swipe-blur-h1 */
     var scrim = el("nxScrim");
     scrim.addEventListener("click", function (e) {
       if (e.target === scrim) closeTop("scrim");
@@ -243,12 +244,35 @@
     touchDismiss = false;
   }
 
-  function blurIfSwipe() {}
+  /* client-swipe-blur-h1: тап мимо поля (onClick) и свайп вне поля → blur, как legacy. */
+  function blurIfSwipe() {
+    blurActive();
+  }
   function blurActive() {
     try {
       var a = document.activeElement;
       if (a && a.blur) a.blur();
     } catch (e) {}
+  }
+
+  var kbTouchY = null;
+  var kbTouchOnField = false;
+  function bindSwipeBlur() {
+    /* client-swipe-blur-h1: touchstart/touchmove на document (legacy dismissKeyboard).
+       Не трогаем жест, начатый на поле (выделение/скролл внутри инпута).
+       Bottom-sheet dismiss — свои handlers на #nxScrim; blur здесь безвреден. */
+    document.addEventListener("touchstart", function (e) {
+      var t = e.touches && e.touches[0];
+      kbTouchY = t ? t.clientY : null;
+      var node = e.target;
+      kbTouchOnField = !!(node && node.closest && node.closest("input, textarea, select, .b-field, .addr-suggest"));
+    }, { passive: true });
+    document.addEventListener("touchmove", function (e) {
+      if (!fieldFocused() || kbTouchY == null || kbTouchOnField) return;
+      var t = e.touches && e.touches[0];
+      var y = t ? t.clientY : kbTouchY;
+      if (Math.abs(y - kbTouchY) > 40) blurActive();
+    }, { passive: true });
   }
 
   function setHandler(fn) {
