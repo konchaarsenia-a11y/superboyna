@@ -7454,6 +7454,10 @@ async function ensureAssemblyDay_(env, day) {
   } catch (eHit) {
     hit = null;
   }
+  // ceh-pack-h1.12b: preview seed snap не пересобирать (иначе live getClients пустой → «Нет клиентов»).
+  if (hit && hit.previewSeed && String((env && env.PREVIEW_ISOLATED) || "") === "1") {
+    return { rebuilt: false, day: day, n: ((hit.clients) || []).length, previewSeed: true };
+  }
   const live = await getClients_({ day: day }, env);
   const clients = (live && live.clients) || [];
   let info = null;

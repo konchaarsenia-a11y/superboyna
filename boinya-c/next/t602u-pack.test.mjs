@@ -128,7 +128,7 @@ test("tg-dates-msg-h1: IG HTML-ссылки + текст клиенту без �
   assert.match(worker, /<a href="/);
 });
 
-test("t602u deployMarker + VER 71125478", () => {
+test("t602u deployMarker + VER 71125479", () => {
   // после rebase с ceh-pack: tip может быть PREVIEW_MARKER|t602u-h1…
   assert.match(worker, /ceh-move-nocut-h1/);
   assert.match(worker, /courier-notgot-h1/);
@@ -137,8 +137,8 @@ test("t602u deployMarker + VER 71125478", () => {
   assert.match(worker, /settings-req-h1/);
   assert.match(worker, /tg-dates-msg-h1/);
   assert.match(worker, /ceh-cut-finish-h1/);
-  assert.match(nextHtml, /71125478/);
-  assert.match(swJs, /71125478/);
+  assert.match(nextHtml, /71125479/);
+  assert.match(swJs, /71125479/);
   assert.match(worker, /function previewSeedT602u_/);
   assert.match(worker, /previewSeedT602u/);
   assert.match(worker, /clearDeferredCancelTombstone_/);

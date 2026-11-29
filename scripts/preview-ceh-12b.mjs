@@ -18,10 +18,29 @@ const PREV = process.env.PREVIEW_URL || "https://boinya-c-preview-eabc.konchaars
 const OUT = process.env.OUT_DIR || "/opt/cursor/artifacts";
 const PORT = 8793;
 const OWNER_TG = "650923866";
-const DAY = "Пятница";
+function weekdayMinsk(offset) {
+  const names = ["Воскресенье", "Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота"];
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Minsk",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(new Date());
+  let y = "", mo = "", da = "";
+  parts.forEach((p) => {
+    if (p.type === "year") y = p.value;
+    if (p.type === "month") mo = p.value;
+    if (p.type === "day") da = p.value;
+  });
+  const base = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(da)));
+  base.setUTCDate(base.getUTCDate() + (offset || 0));
+  return names[base.getUTCDay()];
+}
+// ceh-pack-h1.8 forceSmartDay открывает «сегодня» — сидим тот же день.
+const DAY = weekdayMinsk(0);
 const NICK_A = "zzz_test_ceh12b_a";
 const NICK_B = "zzz_test_ceh12b_b";
-const VER = "71125478";
+const VER = "71125479";
 
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -184,6 +203,7 @@ await page.waitForTimeout(2500);
 await page.evaluate((day) => {
   try {
     localStorage.setItem("opsDayAssembly", day);
+    localStorage.setItem("opsDayCourier", day);
   } catch (e) {}
   var acc = {
     status: "success",
@@ -195,8 +215,19 @@ await page.evaluate((day) => {
   if (window.BoinyaProduction.bind) window.BoinyaProduction.bind(acc);
   window.BoinyaProduction.show("pack");
 }, DAY);
-await page.waitForTimeout(3500);
+await page.waitForTimeout(2000);
+// зафиксировать день сида (forceSmartDay мог сменить)
+await page.locator("#nxAsmDay").selectOption({ label: DAY }).catch(() => null);
+await page.locator("#nxAsmDay").selectOption(DAY).catch(() => null);
+await page.waitForTimeout(2500);
 await page.screenshot({ path: path.join(OUT, "ceh12b-pack-before.png"), fullPage: true });
+const beforeBody = await page.locator("body").innerText();
+step("ui-pack-before", {
+  day: DAY,
+  hasA: beforeBody.indexOf(NICK_A) >= 0,
+  hasB: beforeBody.indexOf(NICK_B) >= 0,
+  sample: beforeBody.slice(0, 500)
+});
 
 async function pickAssemblerIfAsked() {
   const sheet = page.locator("text=Кто сегодня собирает");
