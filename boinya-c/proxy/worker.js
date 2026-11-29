@@ -1357,18 +1357,23 @@ export default {
     var cron = String((event && event.cron) || "");
     if (cron === "* * * * *") {
       ctx.waitUntil((async function () {
+        beginCpuReqCache_(env); // cpu-cache-h1
         try { await notifyDmProbeOnce_(env); } catch (eProbe) {}
         await stageNTick_(env, event && event.scheduledTime);
       })());
       return;
     }
-    ctx.waitUntil(stageBMaterializeTomorrow_(env));
+    ctx.waitUntil((async function () {
+      beginCpuReqCache_(env); // cpu-cache-h1
+      await stageBMaterializeTomorrow_(env);
+    })());
   },
   async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeadersForRequest_(request) });
     }
 
+    beginCpuReqCache_(env); // cpu-cache-h1: кэш snap на этот fetch
     const url = new URL(request.url);
     if (url.pathname === "/admin/week-close-dupes") {
       return weekCloseDupesAdmin_(request, env);
@@ -2355,9 +2360,11 @@ async function handleActionInner_(action, params, env, url, ctx) {
       sheetsMode: sheetsModeLabel_(env),
       sheetsFinishOnly: isSheetsFinishOnly_(env),
       weekCloseSheets: "d1-then-finishFullWeek-fromD1Close",
-      // asm-move-fresh-h1 / cut-read-race-h1 tip + prior pack markers; preview tip via PREVIEW_MARKER.
+      // cpu-cache-h1 tip + #775 markers; preview tip via PREVIEW_MARKER.
       deployMarker: [
-        String((env && env.PREVIEW_MARKER) || "asm-move-fresh-h1"),
+        String((env && env.PREVIEW_MARKER) || "cpu-cache-h1"),
+        "cpu-cache-h1",
+        "asm-move-fresh-h1",
         "cut-read-race-h1",
         "assembler-keep-h1",
         "nocut-skip-cut-h1",
@@ -2371,7 +2378,12 @@ async function handleActionInner_(action, params, env, url, ctx) {
         "courier-req-h1",
         "settings-req-h1",
         "tg-dates-msg-h1"
-      ].filter(Boolean).join("|"),
+      ]
+        .filter(Boolean)
+        .filter(function (m, i, a) {
+          return a.indexOf(m) === i;
+        })
+        .join("|"),
       previewIsolated: String((env && env.PREVIEW_ISOLATED) || "") === "1",
       bpLifecycle: "done7d-archive/refuse14d+survey-choices"
     };
@@ -5511,17 +5523,51 @@ async function ensureMetaColumn_(env) {
   env.__metaColReady = true;
 }
 
+/** cpu-cache-h1: кэш snap_cache на один HTTP/cron-запрос (не между запросами). */
+function beginCpuReqCache_(env) {
+  if (!env) return null;
+  env.__cpuReqCache = {
+    raw: Object.create(null),
+    d1Reads: 0,
+    d1Bytes: 0,
+    byKey: Object.create(null)
+  };
+  return env.__cpuReqCache;
+}
+
+function cpuReqCache_(env) {
+  return env && env.__cpuReqCache ? env.__cpuReqCache : null;
+}
+
+function cpuCacheTrackRead_(cache, key, bytes) {
+  if (!cache) return;
+  cache.d1Reads = (cache.d1Reads || 0) + 1;
+  cache.d1Bytes = (cache.d1Bytes || 0) + (Number(bytes) || 0);
+  cache.byKey[key] = (cache.byKey[key] || 0) + 1;
+}
+
 async function getSnapRaw_(env, key) {
   if (!env || !env.DB) return null;
+  const cache = cpuReqCache_(env);
+  // cpu-cache-h1: повторное чтение того же ключа в запросе без D1/JSON.parse
+  if (cache && Object.prototype.hasOwnProperty.call(cache.raw, key)) {
+    return cache.raw[key];
+  }
   const q = await env.DB.prepare("SELECT payload FROM snap_cache WHERE cache_key = ?")
     .bind(key)
     .first();
-  if (!q || !q.payload) return null;
-  try {
-    return JSON.parse(q.payload);
-  } catch (e) {
-    return null;
+  let parsed = null;
+  const bytes = q && q.payload != null ? String(q.payload).length : 0;
+  cpuCacheTrackRead_(cache, key, bytes);
+  if (q && q.payload) {
+    try {
+      parsed = JSON.parse(q.payload);
+    } catch (e) {
+      parsed = null;
+    }
   }
+  if (cache) cache.raw[key] = parsed;
+  return parsed;
 }
 
 async function putSnap_(env, key, payload) {
@@ -5533,6 +5579,9 @@ async function putSnap_(env, key, payload) {
   )
     .bind(key, JSON.stringify(payload), now)
     .run();
+  // cpu-cache-h1: после записи тот же снимок в кэше запроса (без устаревшего JSON)
+  const cache = cpuReqCache_(env);
+  if (cache) cache.raw[key] = payload;
 }
 
 /** D1-primary: D1 → success для UI; Sheets только зеркало (ошибка листа не откатывает D1). */
@@ -8122,6 +8171,11 @@ async function placeTransferTaskD1_(params, env) {
 async function delSnap_(env, key) {
   if (!env || !env.DB) return;
   await env.DB.prepare("DELETE FROM snap_cache WHERE cache_key = ?").bind(key).run();
+  // cpu-cache-h1: сброс ключа в кэше запроса после DELETE
+  const cache = cpuReqCache_(env);
+  if (cache && Object.prototype.hasOwnProperty.call(cache.raw, key)) {
+    delete cache.raw[key];
+  }
 }
 
 async function getSnap_(env, key, fallback) {
@@ -9913,6 +9967,8 @@ async function getClients_(params, env) {
   let clientsOut = rows.map(clientFromRow_);
   // залипший «1/2» при N=1 с листа ПП (GMT→слот / Math.max(N,2) / UI payload)
   try {
+    // cpu-cache-h1: один load listSubscriptions на heal-проход getClients_
+    let subArrHeal = null;
     for (let hi = 0; hi < clientsOut.length; hi++) {
       const c = clientsOut[hi];
       const slotRaw = String((c && c.ppSlot) || "");
@@ -9923,7 +9979,14 @@ async function getClients_(params, env) {
       const needsHeal = slotRaw.indexOf("/") >= 0 || !c.deliveriesN;
       if (!needsHeal) continue;
       try {
-        await enrichCourierClientPp_(c, env, dateIso || c.dateIso || "");
+        if (!subArrHeal) {
+          try {
+            subArrHeal = subscriptionRowsFromSnap_(await getSnapRaw_(env, "listSubscriptions"));
+          } catch (eHealLoad) {
+            subArrHeal = [];
+          }
+        }
+        await enrichCourierClientPp_(c, env, dateIso || c.dateIso || "", subArrHeal);
       } catch (eEn) {}
       // закрепить исправленный ppSlot в D1 (иначе снова «1/2» из meta)
       try {
@@ -12753,7 +12816,7 @@ function mailPayTokenFromPayload_(payload, item) {
   return mailPayTokenFromDeferredId_((item && item.id) || "");
 }
 
-async function enrichCourierClientPp_(c, env, dateIso) {
+async function enrichCourierClientPp_(c, env, dateIso, preloadedSubs) {
   if (!c) return c;
   const seg = normalizeSegmentLabel_(c.segment || "");
   const src = String(c.source || "").toLowerCase();
@@ -12763,7 +12826,12 @@ async function enrichCourierClientPp_(c, env, dateIso) {
   let ppSlot = sanitizePpSlotLabel_(c.ppSlot);
   if (!deliveriesN) {
     try {
-      const sub = await getSubscription_({ nick: c.name, sheet: "ПП", segment: "ПП" }, env);
+      // cpu-cache-h1: список подписок снаружи (rebuildCourierDay_ / getClients heal)
+      const sub = await getSubscription_(
+        { nick: c.name, sheet: "ПП", segment: "ПП" },
+        env,
+        preloadedSubs
+      );
       if (sub && sub.found) deliveriesN = Math.max(1, Number(sub.deliveries) || 1);
     } catch (eSub) {}
   }
@@ -12825,6 +12893,13 @@ async function rebuildCourierDay_(env, day) {
     } catch (eAsm) {}
   }
   const infoIso = info.iso || "";
+  // cpu-cache-h1: подписки один раз на день, не getSubscription_ на каждого ПП-клиента
+  let subArrDay = null;
+  try {
+    subArrDay = subscriptionRowsFromSnap_(await getSnapRaw_(env, "listSubscriptions"));
+  } catch (eSubDay) {
+    subArrDay = [];
+  }
   // courier-notgot-h1: не возвращать «не получил» из переносов обратно в маршрут
   let missedSet = Object.create(null);
   try {
@@ -12854,7 +12929,7 @@ async function rebuildCourierDay_(env, day) {
       askPaid: sameDate ? !!old.askPaid : false
     });
     try {
-      await enrichCourierClientPp_(merged, env, infoIso);
+      await enrichCourierClientPp_(merged, env, infoIso, subArrDay);
     } catch (ePp) {}
     clients.push(merged);
   }
@@ -28130,12 +28205,25 @@ async function mergeListSubscriptionsFromGas_(env, gasPayload) {
   return out;
 }
 
-async function getSubscription_(params, env) {
+/** cpu-cache-h1: массив подписок из снимка или уже разобранного списка. */
+function subscriptionRowsFromSnap_(list) {
+  if (Array.isArray(list)) return list;
+  if (!list || typeof list !== "object") return [];
+  return list.subscriptions || list.items || list.list || [];
+}
+
+async function getSubscription_(params, env, preloadedSubs) {
   const nick = String(params.nick || params.label || "").trim();
   const segment = String(params.segment || params.sheet || "").trim();
   const subId = String(params.subId || "").trim();
-  const list = await getSnapRaw_(env, "listSubscriptions");
-  const arr = (list && (list.subscriptions || list.items || list.list)) || [];
+  // cpu-cache-h1: preloadedSubs — один load на день/запрос вместо getSnapRaw_ на каждого клиента
+  let arr;
+  if (preloadedSubs != null) {
+    arr = subscriptionRowsFromSnap_(preloadedSubs);
+  } else {
+    const list = await getSnapRaw_(env, "listSubscriptions");
+    arr = subscriptionRowsFromSnap_(list);
+  }
   const nickKey = normalizeMatchKey_(nick);
   const sheetWant = segment ? segment.toUpperCase() : "";
   let found = pickSubscriptionHit_(arr, nickKey, sheetWant, subId);
