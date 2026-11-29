@@ -7169,13 +7169,21 @@ function moveCutSpec_(params) {
 }
 
 function applyCutPlanNote_(note, spec) {
+  spec = spec || {};
+  /* move-nocut-note-h1: без нарезки — признак только в meta.noCut (applyMoveCutMeta_).
+     В note/подинфо [НЕ РЕЗАТЬ] не дописываем: мешает примечаниям нарезчика.
+     Уже лежащий [НЕ РЕЗАТЬ] не снимаем (без отдельного «да» на чистку). */
+  if (spec.noCut) {
+    return String(note || "")
+      .replace(/\s*\[ДОРЕЗАТЬ:[^\]]*\]/gi, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+  }
   let t = String(note || "")
     .replace(/\s*\[НЕ\s*РЕЗАТЬ\]/gi, "")
     .replace(/\s*\[ДОРЕЗАТЬ:[^\]]*\]/gi, "")
     .replace(/\s{2,}/g, " ")
     .trim();
-  spec = spec || {};
-  if (spec.noCut) return (t ? t + " " : "") + "[НЕ РЕЗАТЬ]";
   if (spec.topUp && spec.cutItemLabels && spec.cutItemLabels.length) {
     return (t ? t + " " : "") + "[ДОРЕЗАТЬ:" + spec.cutItemLabels.join(";") + "]";
   }
