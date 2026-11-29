@@ -40,7 +40,7 @@
   var folds = { more: false, details: false, checklist: false };
   var picker = blankPicker();
   var suggest = [];
-  var liveCards = null; // nick-suggest-card-h2: живые карточки D1 (+ clients + партнёры)
+  var liveCards = null; // nick-suggest-card-h3: только ПП/БП + партнёры по имени
   var suggestLockedNick = ""; // nick-suggest-card-h2: после выбора подсказки — закрыть список
   var addrSuggest = [];
   var addrSeq = 0;
@@ -228,27 +228,21 @@
 
   function syncProfiles() {
     var opts = { timeoutMs: 20000, cacheTtlMs: 120000 };
-    // nick-suggest-card-h2: профили + подписки + D1 clients + активные партнёры
+    // nick-suggest-card-h3: только listSubscriptions (ПП/БП) + listPartners по имени.
+    // Таблицу clients и profiles целиком не тянем — там автостроки из заказов и мусор.
     Promise.all([
-      api().apiGet({ action: "listClientProfiles" }, opts),
       api().apiGet({ action: "listSubscriptions" }, opts),
-      api().apiGet({ action: "listD1Clients" }, opts),
       api().apiGet({ action: "listPartners", all: "1" }, opts)
     ]).then(function (both) {
-      var profiles = (both[0] && both[0].status === "success" && both[0].clients) || [];
       var subs = [];
-      if (both[1] && both[1].status === "success") {
-        subs = both[1].subscriptions || both[1].items || both[1].list || [];
+      if (both[0] && both[0].status === "success") {
+        subs = both[0].subscriptions || both[0].items || both[0].list || [];
       }
-      var d1Clients = (both[2] && both[2].status === "success" && both[2].clients) || [];
       var partners = [];
-      if (both[3] && both[3].status === "success") {
-        partners = both[3].partners || both[3].items || both[3].list || [];
+      if (both[1] && both[1].status === "success") {
+        partners = both[1].partners || both[1].items || both[1].list || [];
       }
-      liveCards = pay().liveCardsFromSources(profiles, subs, eng(), {
-        clients: d1Clients,
-        partners: partners
-      });
+      liveCards = pay().liveCardsFromSources([], subs, eng(), { partners: partners });
       var asList = Object.keys(liveCards).map(function (k) { return liveCards[k]; });
       var mem = pay().mergeClientProfiles(loadMemory(), asList, eng());
       try { localStorage.setItem(MEM_KEY, JSON.stringify(mem)); } catch (e) {}
@@ -831,6 +825,21 @@
     }
   }
 
+  function bindSuggestNoBlur_(box) {
+    // addr-from-card-h3: blur поля ника/адреса раньше click съедал первый тап.
+    // Legacy: onmousedown preventDefault. До PR в next было то же (только click).
+    if (!box) return;
+    box.querySelectorAll("[data-act='pick-client'], [data-act='pick-addr']").forEach(function (btn) {
+      if (btn.__nxSuggestBound) return;
+      btn.__nxSuggestBound = true;
+      function holdFocus(e) {
+        try { e.preventDefault(); } catch (ePrev) {}
+      }
+      btn.addEventListener("pointerdown", holdFocus);
+      btn.addEventListener("mousedown", holdFocus);
+    });
+  }
+
   function paintAddr() {
     var box = document.getElementById("nxAddr");
     if (!box) return;
@@ -840,6 +849,7 @@
       return '<button type="button" data-act="pick-addr" data-i="' + i + '">' + esc(title) +
         (s.subtitle ? '<span class="b-note">, ' + esc(s.subtitle) + "</span>" : "") + "</button>";
     }).join("") + "</div>";
+    bindSuggestNoBlur_(box);
   }
 
   function scheduleAddress() {
@@ -918,6 +928,7 @@
       return '<button type="button" data-act="pick-client" data-i="' + i + '">' + esc(s.nick) +
         (s.phone ? '<span class="b-note">, ' + esc(s.phone) + "</span>" : "") + "</button>";
     }).join("") + "</div>";
+    bindSuggestNoBlur_(box);
   }
 
   function readField(node) {

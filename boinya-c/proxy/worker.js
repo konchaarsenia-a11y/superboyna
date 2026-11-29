@@ -2355,9 +2355,11 @@ async function handleActionInner_(action, params, env, url, ctx) {
       sheetsMode: sheetsModeLabel_(env),
       sheetsFinishOnly: isSheetsFinishOnly_(env),
       weekCloseSheets: "d1-then-finishFullWeek-fromD1Close",
-      // addr-from-card-h2 / nick-suggest-card-h2 tip + #775 markers; preview tip via PREVIEW_MARKER.
+      // addr-from-card-h3 / nick-suggest-card-h3 tip + #775 markers; preview tip via PREVIEW_MARKER.
       deployMarker: [
-        String((env && env.PREVIEW_MARKER) || "addr-from-card-h2"),
+        String((env && env.PREVIEW_MARKER) || "addr-from-card-h3"),
+        "addr-from-card-h3",
+        "nick-suggest-card-h3",
         "addr-from-card-h2",
         "nick-suggest-card-h2",
         "addr-from-card-h1",
@@ -30514,15 +30516,22 @@ function stampPpCoefIntoWishesD1_(wishes, coef) {
   return (base + (base ? " " : "") + tag).trim();
 }
 
-/** addr-from-card-h2: нормализованный ключ улицы для сравнения с карточкой. */
+/** addr-from-card-h3: ключ улицы — без ул./пр./запятых/точек/регистра.
+ *  Без \\b: в JS word-boundary только ASCII, кириллица не режется.
+ */
 function streetKeyForCardMatch_(raw) {
   return String(raw || "")
     .toLowerCase()
     .replace(/ё/g, "е")
-    .replace(/подъезд|домофон|этаж|эт\.|квартира|кв\.|п\./gi, " ")
-    .replace(/[·|,;/()]+/g, " ")
+    .replace(/подъезд|домофон|этаж|эт\.|квартира|кв\./gi, " ")
+    .replace(/(^|[\s,·;/()])п\.(?=[\s,·;/()]|$)/gi, "$1")
+    .replace(
+      /(^|[\s,·;/()])(?:улица|ул|проспект|пр-кт|пркт|пр|переулок|пер|площадь|пл|бульвар|б-р|бул|шоссе|ш|набережная|наб|проезд|аллея|ал)\.?(?=[\s,·;/()]|$)/gi,
+      "$1"
+    )
+    .replace(/[·|,;/()№#]+/g, " ")
+    .replace(/\./g, " ")
     .replace(/\s+/g, "")
-    .replace(/\./g, "")
     .trim();
 }
 
@@ -30535,24 +30544,32 @@ function streetsMatchForCard_(orderStreet, cardStreet) {
 }
 
 /**
- * addr-from-card-h2: полный адрес для clients — не затирать кв./подъезд пустыми.
- * existing + incoming street/parts → составная строка.
+ * addr-from-card-h3: полный адрес для clients.
+ * Та же улица — не затирать кв./подъезд пустыми.
+ * Другая улица — только то, что пришло с новым заказом (без частей старой).
  */
 function mergeClientAddressFull_(existingLine, incomingLine, entrance, floor, flat, doorCode) {
   const ex = parseAddress_(String(existingLine || "").trim());
   const inc = parseAddress_(String(incomingLine || "").trim());
-  const street = inc.street || ex.street || String(incomingLine || "").trim() || String(existingLine || "").trim();
-  const ent = String(entrance || "").trim() || inc.entrance || ex.entrance || "";
-  const fl = String(floor || "").trim() || inc.floor || ex.floor || "";
-  const ft = String(flat || "").trim() || inc.flat || ex.flat || "";
-  // doorCode в composeAddress_ нет — оставляем в строке, если уже был в existing без разбора
-  const line = composeAddress_(street, ent, fl, ft);
-  const door = String(doorCode || "").trim();
-  if (door && line && line.indexOf(door) < 0) {
-    // не дублируем домофон в clients.address — курьер берёт из meta; existing мог его содержать
-    return line;
+  const streetIn =
+    inc.street ||
+    (!inc.entrance && !inc.floor && !inc.flat ? String(incomingLine || "").trim() : "");
+  const streetEx = ex.street || "";
+  const streetChanged =
+    !!(streetIn && streetEx && !streetsMatchForCard_(streetIn, streetEx));
+  const street = streetChanged
+    ? streetIn
+    : streetIn || streetEx || String(incomingLine || "").trim() || String(existingLine || "").trim();
+  let ent = String(entrance || "").trim() || inc.entrance || "";
+  let fl = String(floor || "").trim() || inc.floor || "";
+  let ft = String(flat || "").trim() || inc.flat || "";
+  if (!streetChanged) {
+    ent = ent || ex.entrance || "";
+    fl = fl || ex.floor || "";
+    ft = ft || ex.flat || "";
   }
-  return line || String(incomingLine || "").trim() || String(existingLine || "").trim();
+  const line = composeAddress_(street, ent, fl, ft);
+  return line || String(incomingLine || "").trim() || (streetChanged ? "" : String(existingLine || "").trim());
 }
 
 /** addr-from-card-h1/h2: разобрать части адреса карточки (поля или строка). */

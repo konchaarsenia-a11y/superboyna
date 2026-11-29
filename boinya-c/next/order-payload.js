@@ -453,19 +453,40 @@
     return /^ZZZ[_\s-]/i.test(String(nick || "").trim());
   }
 
+  /** addr-from-card-h3: служебные id партнёров p_… не в подсказках — только имя. */
+  function isPartnerServiceId_(nick) {
+    return /^p_[a-z0-9]+$/i.test(String(nick || "").trim());
+  }
+
   /**
-   * nick-suggest-card-h2: живые карточки =
-   * профили + подписки + D1 clients + активные партнёры.
-   * extra: { clients, partners }
+   * nick-suggest-card-h3: подписка — настоящая карточка ПП или БП.
+   * АФК / розница / прочее — не источник подсказок.
+   */
+  function isSuggestCardSub_(s) {
+    if (!s) return false;
+    var sheet = String(s.sheet || s.segment || "").trim().toUpperCase();
+    if (sheet === "ПП" || sheet === "PP" || sheet === "БП" || sheet === "BP") return true;
+    return false;
+  }
+
+  /**
+   * nick-suggest-card-h3: только реальные карточки мини-аппа =
+   * ПП + БП из listSubscriptions + активные партнёры по имени.
+   * Не берём: listClientProfiles, D1 clients целиком, АФК, мусор, ZZZ, p_*.
+   * Розница: отдельного хранилища карточек нет (см. TZ) — не угадываем.
+   * profiles / extra.clients игнорируются (совместимость сигнатуры).
+   * extra: { partners }
    */
   function liveCardsFromSources(profiles, subscriptions, eng, extra) {
     var out = Object.create(null);
     extra = extra || {};
+    void profiles; // nick-suggest-card-h3: profiles не источник
     function put(c) {
       if (!c) return;
       var nick = String(c.nick || c.name || c.client || c.label || "").trim();
       if (!nick) return;
       if (isTestNick_(nick)) return;
+      if (isPartnerServiceId_(nick)) return;
       var key = nick.toUpperCase();
       var parts = cardAddrFields_(c, eng);
       var prev = out[key] || {};
@@ -492,29 +513,21 @@
         updatedAt: Date.now()
       };
     }
-    (subscriptions || []).forEach(put);
-    (profiles || []).forEach(put);
-    (extra.clients || []).forEach(put);
+    (subscriptions || []).forEach(function (s) {
+      if (!isSuggestCardSub_(s)) return;
+      put(s);
+    });
     (extra.partners || []).forEach(function (p) {
       if (!p || p.active === false) return;
+      // addr-from-card-h3: только имя точки, не p_xxxxxxxx
       var name = String(p.name || p.nick || p.label || "").trim();
-      var pid = String(p.id || "").trim();
-      if (name) {
-        put({
-          nick: name,
-          address: p.address || "",
-          phone: p.phone || "",
-          orderType: "partner"
-        });
-      }
-      if (pid && pid.toUpperCase() !== name.toUpperCase()) {
-        put({
-          nick: pid,
-          address: p.address || "",
-          phone: p.phone || "",
-          orderType: "partner"
-        });
-      }
+      if (!name || isPartnerServiceId_(name)) return;
+      put({
+        nick: name,
+        address: p.address || "",
+        phone: p.phone || "",
+        orderType: "partner"
+      });
     });
     return out;
   }
@@ -887,6 +900,8 @@
     applyCardContact: applyCardContact,
     liveCardsFromSources: liveCardsFromSources,
     isTestNick_: isTestNick_,
+    isPartnerServiceId_: isPartnerServiceId_,
+    isSuggestCardSub_: isSuggestCardSub_,
     cardAddrFields_: cardAddrFields_,
     scrubIgPasteDeliveries: scrubIgPasteDeliveries,
     filterIgItemsDeliveryNoise: filterIgItemsDeliveryNoise,

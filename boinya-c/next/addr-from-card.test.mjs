@@ -81,20 +81,31 @@ function workerAddrCtx() {
   return ctx;
 }
 
-test("markers in orders/payload/worker h1+h2", () => {
+test("markers in orders/payload/worker h1+h2+h3", () => {
   assert.match(ordersSrc, /addr-from-card-h1/);
-  assert.match(ordersSrc, /nick-suggest-card-h2/);
-  assert.match(ordersSrc, /listD1Clients/);
+  assert.match(ordersSrc, /addr-from-card-h3/);
+  assert.match(ordersSrc, /nick-suggest-card-h3/);
   assert.match(ordersSrc, /listPartners/);
+  assert.match(ordersSrc, /listSubscriptions/);
+  {
+    const syncAt = ordersSrc.indexOf("function syncProfiles");
+    const sync = ordersSrc.slice(syncAt, syncAt + 900);
+    assert.match(sync, /listSubscriptions/);
+    assert.match(sync, /listPartners/);
+    assert.doesNotMatch(sync, /listD1Clients/);
+    assert.doesNotMatch(sync, /listClientProfiles/);
+  }
   assert.match(ordersSrc, /suggestLockedNick/);
+  assert.match(ordersSrc, /bindSuggestNoBlur_/);
   assert.match(ordersSrc, /liveCardsFromSources/);
   assert.match(ordersSrc, /applyCardContact/);
+  assert.match(workerSrc, /addr-from-card-h3/);
+  assert.match(workerSrc, /nick-suggest-card-h3/);
   assert.match(workerSrc, /addr-from-card-h2/);
-  assert.match(workerSrc, /nick-suggest-card-h2/);
   assert.match(workerSrc, /function streetsMatchForCard_/);
   assert.match(workerSrc, /function mergeClientAddressFull_/);
-  assert.match(workerSrc, /function listD1Clients_/);
   assert.match(workerSrc, /if \(!isEditSave\)/);
+  assert.match(workerSrc, /streetChanged/);
 });
 
 test("addr-from-card-h1: старый заказ без подъезда/этажа → карточка дополнена → новый заказ", () => {
@@ -204,7 +215,7 @@ test("addr-from-card-h2: enrich только NEW — isEditSave блокируе
 });
 
 /** (2) Улица заказа ≠ улица карточки → части не подставлять */
-test("addr-from-card-h2: другая улица — части карточки не смешивать", () => {
+test("addr-from-card-h2/h3: другая улица — части карточки не смешивать", () => {
   const ctx = workerAddrCtx();
   assert.equal(ctx.streetsMatchForCard_("Сурганова 57Б", "Сурганова 57Б"), true);
   assert.equal(ctx.streetsMatchForCard_("Сурганова 57Б", "Сурганова 57б"), true);
@@ -218,19 +229,24 @@ test("addr-from-card-h2: другая улица — части карточки
     ctx.streetsMatchForCard_("Другая 9", "Сурганова 57Б · п.2 · эт.5 · кв.12"),
     false
   );
+  assert.equal(ctx.streetsMatchForCard_(stateAddrOther(), "Сурганова 57Б"), false);
+});
 
-  // UI fillEmptyContact по-прежнему для пустых полей формы — серверный guard отдельно
-  const state = {
-    address: "ул. Другая 9 (частный дом)",
-    entrance: "",
-    floor: "",
-    flat: "",
-    doorCode: "",
-    phone: "",
-    dogNames: { 1: "", 2: "" }
-  };
-  // форма может добрать, но worker streetsMatch блокирует смешение в save
-  assert.equal(ctx.streetsMatchForCard_(state.address, "Сурганова 57Б"), false);
+function stateAddrOther() {
+  return "ул. Другая 9 (частный дом)";
+}
+
+/** (2) h3: ул. Тестовая 5 ≡ Тестовая, 5 */
+test("addr-from-card-h3: нормализация ул./запятых/точек", () => {
+  const ctx = workerAddrCtx();
+  assert.equal(ctx.streetsMatchForCard_("ул. Тестовая 5", "Тестовая, 5"), true);
+  assert.equal(ctx.streetsMatchForCard_("улица Тестовая 5", "Тестовая 5"), true);
+  assert.equal(ctx.streetsMatchForCard_("пр. Независимости 10", "проспект Независимости, 10"), true);
+  assert.equal(ctx.streetsMatchForCard_("ул. Тестовая 5", "ул. Другая 5"), false);
+  assert.equal(
+    ctx.streetKeyForCardMatch_("ул. Тестовая 5"),
+    ctx.streetKeyForCardMatch_("Тестовая, 5")
+  );
 });
 
 test("addr-from-card-h2: mergeClientAddressFull_ не затирает кв. голой улицей", () => {
@@ -258,37 +274,78 @@ test("addr-from-card-h2: mergeClientAddressFull_ не затирает кв. г�
   assert.match(fromParts, /эт\.5/);
 });
 
-/** (4) Источники liveCards: clients + partners; ZZZ исключить; orphan без карточки скрыт */
-test("nick-suggest-card-h2: clients + partners в liveCards, ZZZ_* нет, ghost скрыт", () => {
+/** (1) h3: смена улицы — без подъезда/этажа/кв. со старой */
+test("addr-from-card-h3: смена улицы не тащит п./эт./кв. старой", () => {
+  const ctx = workerAddrCtx();
+  const mixed = ctx.mergeClientAddressFull_(
+    "Сурганова 57Б · п.3 · эт.7 · кв.12",
+    "ул. Лесная 3 (частный дом)",
+    "",
+    "",
+    "",
+    ""
+  );
+  assert.equal(mixed, "ул. Лесная 3 (частный дом)");
+  assert.doesNotMatch(mixed, /п\.3|эт\.7|кв\.12/);
+  const withNewParts = ctx.mergeClientAddressFull_(
+    "Сурганова 57Б · п.3 · эт.7 · кв.12",
+    "Лесная 3",
+    "1",
+    "",
+    "2",
+    ""
+  );
+  assert.match(withNewParts, /Лесная 3/);
+  assert.match(withNewParts, /п\.1/);
+  assert.match(withNewParts, /кв\.2/);
+  assert.doesNotMatch(withNewParts, /п\.3|эт\.7|кв\.12/);
+});
+
+/** nick-suggest-card-h3: только ПП/БП + партнёры по имени; без profiles/clients/АФК/p_id/ZZZ */
+test("nick-suggest-card-h3: только ПП/БП + партнёры; clients/profiles/АФК скрыты", () => {
   const live = pay.liveCardsFromSources(
-    [{ nick: "profile_only", address: "A 1" }],
-    [{ nick: "sub_only", address: "B 2", sheet: "ПП" }],
+    [{ nick: "profile_only", address: "A 1", source: "retail" }],
+    [
+      { nick: "sub_pp", address: "B 2", sheet: "ПП" },
+      { nick: "sub_bp", address: "C 3", sheet: "БП" },
+      { nick: "sub_afk", address: "D 4", sheet: "АФК" },
+      { nick: "ZZZ_pp_skip", address: "X", sheet: "ПП" }
+    ],
     eng,
     {
       clients: [
         { nick: "fkdo", address: "Сурганова 1 · кв.3" },
-        { nick: "ZZZ_test_skip", address: "X" },
-        { nick: "zzz_other", address: "Y" }
+        { nick: "order_only_auto", address: "Авто из заказа" }
       ],
       partners: [
         { name: "fundogs.club", active: true, address: "Партнёр 1" },
         { name: "NAN_clinic", active: true },
         { name: "dead_partner", active: false },
-        { id: "net_varka_point", name: "Varka Цвирко 100", active: true }
+        { id: "p_ab12cd34", name: "Варка Цвирко", active: true },
+        { id: "p_onlyid", name: "", active: true },
+        { id: "p_ghost", name: "p_ghost", active: true }
       ]
     }
   );
-  assert.equal(!!live.FKDO, true);
+  assert.equal(!!live.SUB_PP, true);
+  assert.equal(!!live.SUB_BP, true);
+  assert.equal(!!live.SUB_AFK, false, "АФК не в подсказках h3");
+  assert.equal(!!live.PROFILE_ONLY, false, "listClientProfiles не источник");
+  assert.equal(!!live.FKDO, false, "D1 clients не источник");
+  assert.equal(!!live.ORDER_ONLY_AUTO, false);
   assert.equal(!!live["FUNDOGS.CLUB"], true);
   assert.equal(!!live.NAN_CLINIC, true);
-  assert.equal(!!live["VARKA ЦВИРКО 100"], true);
-  assert.equal(!!live.NET_VARKA_POINT, true);
-  assert.equal(!!live.PROFILE_ONLY, true);
-  assert.equal(!!live.SUB_ONLY, true);
-  assert.equal(!!live.ZZZ_TEST_SKIP, false, "ZZZ_* исключены");
-  assert.equal(!!live.ZZZ_OTHER, false);
+  assert.equal(!!live["ВАРКА ЦВИРКО"], true);
+  assert.equal(!!live.P_AB12CD34, false, "служебный p_* не в подсказках");
+  assert.equal(!!live.P_ONLYID, false);
+  assert.equal(!!live.P_GHOST, false);
+  assert.equal(!!live.ZZZ_PP_SKIP, false);
   assert.equal(!!live.DEAD_PARTNER, false);
-  assert.equal(!!live.OLD_TYPO_NICK, false);
+  assert.equal(pay.isSuggestCardSub_({ sheet: "ПП" }), true);
+  assert.equal(pay.isSuggestCardSub_({ sheet: "БП" }), true);
+  assert.equal(pay.isSuggestCardSub_({ sheet: "АФК" }), false);
+  assert.equal(pay.isPartnerServiceId_("p_ab12cd34"), true);
+  assert.equal(pay.isPartnerServiceId_("fundogs.club"), false);
 
   function suggestFromLive(liveMap, q) {
     if (!liveMap) return [];
@@ -300,11 +357,37 @@ test("nick-suggest-card-h2: clients + partners в liveCards, ZZZ_* нет, ghost
         return p && p.nick && eng.scoreClientNick(p.nick, q) > 0;
       });
   }
-  assert.equal(suggestFromLive(live, "fkdo").length, 1);
+  assert.equal(suggestFromLive(live, "fkdo").length, 0);
   assert.equal(suggestFromLive(live, "fundogs").length, 1);
-  assert.equal(suggestFromLive(live, "old_typo").length, 0);
+  assert.equal(suggestFromLive(live, "sub_pp").length, 1);
+  assert.equal(suggestFromLive(live, "sub_afk").length, 0);
   assert.equal(pay.isTestNick_("ZZZ_preview"), true);
-  assert.equal(pay.isTestNick_("fkdo"), false);
+});
+
+/** nick-suggest-card-h3: ник только из заказа + автострока clients → не в подсказках */
+test("nick-suggest-card-h3: ник только из заказа с авто clients не в подсказках", () => {
+  const live = pay.liveCardsFromSources(
+    [{ nick: "order_ghost", source: "saveOrder" }],
+    [{ nick: "real_pp", sheet: "ПП", address: "Ул. 1" }],
+    eng,
+    {
+      clients: [{ nick: "order_ghost", address: "из заказа", fromD1: true }],
+      partners: []
+    }
+  );
+  assert.equal(!!live.ORDER_GHOST, false);
+  assert.equal(!!live.REAL_PP, true);
+  function suggestFromLive(liveMap, q) {
+    return Object.keys(liveMap || {})
+      .map(function (k) {
+        return liveMap[k];
+      })
+      .filter(function (p) {
+        return p && p.nick && eng.scoreClientNick(p.nick, q) > 0;
+      });
+  }
+  assert.equal(suggestFromLive(live, "order_ghost").length, 0);
+  assert.equal(suggestFromLive(live, "real_pp").length, 1);
 });
 
 test("nick-suggest-card-h1: ник без карточки не в подсказках, с карточкой — да", () => {
@@ -372,4 +455,14 @@ test("scheduleSuggest фильтрует по liveCards", () => {
     ordersSrc.slice(ordersSrc.indexOf("function scheduleSuggest"), ordersSrc.indexOf("function scheduleSuggest") + 900),
     /loadMemory\(\)/
   );
+});
+
+test("addr-from-card-h3: первый тап — pointerdown/mousedown preventDefault", () => {
+  assert.match(ordersSrc, /function bindSuggestNoBlur_/);
+  const bindAt = ordersSrc.indexOf("function bindSuggestNoBlur_");
+  const bind = ordersSrc.slice(bindAt, bindAt + 700);
+  assert.match(bind, /pointerdown/);
+  assert.match(bind, /mousedown/);
+  assert.match(bind, /preventDefault/);
+  assert.match(ordersSrc, /bindSuggestNoBlur_\(box\)/);
 });
