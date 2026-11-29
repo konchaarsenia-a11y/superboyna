@@ -144,3 +144,27 @@ test("nocut-skip-cut-h1: basketForCutting_ пуст при noCut", () => {
     fx.basketForCutting_({ noCut: false, basket: [{ main: "ГОВЯДИНА", value: 100 }] }).length >= 1
   );
 });
+
+test("assembler-keep-h1: сценарий mutate — keep + 3×N после удаления Собран", () => {
+  const prev = {
+    date: "29.11.2026",
+    dateIso: "2026-11-29",
+    assembler: { id: "650923866", name: "Owner", iso: "2026-11-29", N: 2, wage: 6 },
+    clients: [
+      { name: "zzz_a", matchKey: "ZZZ_A", assembled: true },
+      { name: "zzz_b", matchKey: "ZZZ_B", assembled: true }
+    ]
+  };
+  const keep = fx.assemblyKeepAssembler_(prev, true, { iso: "2026-11-29", date: "29.11.2026" });
+  // после delete B: остался только A с assembled (как rebuild переносит флаги по match)
+  const afterClients = [{ name: "zzz_a", matchKey: "ZZZ_A", assembled: true }];
+  const N = fx.countAssembledOrders_({ clients: afterClients });
+  assert.equal(keep.assembler.name, "Owner");
+  assert.equal(N, 1);
+  assert.equal(Math.round(3 * N * 100) / 100, 3);
+  // re-add B assembled → 6
+  const again = fx.countAssembledOrders_({
+    clients: afterClients.concat([{ name: "zzz_b", matchKey: "ZZZ_B", assembled: true }])
+  });
+  assert.equal(Math.round(3 * again * 100) / 100, 6);
+});
