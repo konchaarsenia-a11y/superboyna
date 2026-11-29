@@ -81,10 +81,13 @@ function workerAddrCtx() {
   return ctx;
 }
 
-test("markers in orders/payload/worker h1+h2+h3+h4", () => {
+test("markers in orders/payload/worker h1+h2+h3+h4+h5", () => {
   assert.match(ordersSrc, /addr-from-card-h1/);
   assert.match(ordersSrc, /addr-from-card-h3/);
-  assert.match(ordersSrc, /nick-suggest-card-h4/);
+  assert.match(ordersSrc, /nick-suggest-card-h5/);
+  assert.match(ordersSrc, /nickPickGuard/);
+  assert.match(ordersSrc, /mergeSuggestPool_/);
+  assert.match(ordersSrc, /isStaleClientField_/);
   assert.match(ordersSrc, /listPartners/);
   assert.match(ordersSrc, /listSubscriptions/);
   {
@@ -100,7 +103,7 @@ test("markers in orders/payload/worker h1+h2+h3+h4", () => {
   assert.match(ordersSrc, /liveCardsFromSources/);
   assert.match(ordersSrc, /applyCardContact/);
   assert.match(workerSrc, /addr-from-card-h3/);
-  assert.match(workerSrc, /nick-suggest-card-h4/);
+  assert.match(workerSrc, /nick-suggest-card-h5/);
   assert.match(workerSrc, /addr-from-card-h2/);
   assert.match(workerSrc, /function streetsMatchForCard_/);
   assert.match(workerSrc, /function mergeClientAddressFull_/);
@@ -384,6 +387,62 @@ test("nick-suggest-card-h4: ник только в D1 clients не в подск
   assert.equal(!!live.REAL_PP, true);
 });
 
+/** nick-suggest-card-h5: ник нет в snap, есть в localStorage-истории → в подсказках */
+test("nick-suggest-card-h5: локальная история дополняет stale profiles", () => {
+  const live = pay.liveCardsFromSources(
+    [{ nick: "old_snap_only", source: "retail" }],
+    [{ nick: "sub_pp", sheet: "ПП" }],
+    eng,
+    { partners: [] }
+  );
+  const mem = {
+    FKDO: { nick: "fkdo", address: "Сурганова 1", updatedAt: Date.now() },
+    SIDALIONA: { nick: "sidaliona", phone: "+375" },
+    ZZZ_SKIP: { nick: "ZZZ_skip" },
+    P_AB12: { nick: "p_ab12cd34" },
+    SUB_PP: { nick: "sub_pp", address: "устарел" }
+  };
+  const pool = pay.mergeSuggestPool_(live, mem);
+  assert.equal(!!pool.FKDO, true, "история телефона");
+  assert.equal(!!pool.SIDALIONA, true);
+  assert.equal(!!pool.OLD_SNAP_ONLY, true);
+  assert.equal(!!pool.SUB_PP, true);
+  assert.equal(pool.SUB_PP.sheet || pool.SUB_PP.orderType || "", "ПП", "live ПП важнее mem");
+  assert.equal(!!pool.ZZZ_SKIP, false);
+  assert.equal(!!pool.P_AB12CD34, false);
+  assert.equal(!!pool.P_AB12, false);
+  const scored = Object.keys(pool)
+    .map(function (k) {
+      return pool[k];
+    })
+    .filter(function (p) {
+      return p && eng.scoreClientNick(p.nick, "fkd") > 0;
+    });
+  assert.equal(scored.length, 1);
+  assert.equal(scored[0].nick, "fkdo");
+});
+
+/** nick-suggest-card-h5: stale change от заменённого поля / во время pick не пишется */
+test("nick-suggest-card-h5: isStaleClientField_ + pick закрывает список", () => {
+  assert.equal(pay.isStaleClientField_(null), true);
+  assert.equal(pay.isStaleClientField_({ isConnected: false }), true);
+  assert.equal(pay.isStaleClientField_({ isConnected: true }), false);
+
+  assert.match(ordersSrc, /nickPickGuard\s*=\s*true/);
+  const pickAt = ordersSrc.indexOf('if (act === "pick-client")');
+  const pickBlock = ordersSrc.slice(pickAt, pickAt + 1600);
+  assert.match(pickBlock, /nickPickGuard\s*=\s*true/);
+  assert.match(pickBlock, /suggestLockedNick\s*=\s*String\(state\.client/);
+  assert.match(pickBlock, /suggest\s*=\s*\[\s*\]/);
+  assert.match(pickBlock, /finally\s*\{[\s\S]*nickPickGuard\s*=\s*false/);
+
+  const readAt = ordersSrc.indexOf("function readField");
+  const read = ordersSrc.slice(readAt, readAt + 900);
+  assert.match(read, /nickPickGuard/);
+  assert.match(read, /isStaleClientField_/);
+  assert.match(read, /if \(nickPickGuard\) return;/);
+});
+
 test("nick-suggest-card-h1: ник без карточки не в подсказках, с карточкой — да", () => {
   const live = pay.liveCardsFromSources(
     [],
@@ -404,13 +463,14 @@ test("nick-suggest-card-h1: ник без карточки не в подска�
 });
 
 /** (5) После выбора подсказки список закрывается */
-test("nick-suggest-card-h2: после pick-client список закрыт (suggestLockedNick)", () => {
+test("nick-suggest-card-h2/h5: после pick-client список закрыт (suggestLockedNick)", () => {
   assert.match(ordersSrc, /suggestLockedNick/);
   const pickAt = ordersSrc.indexOf('if (act === "pick-client")');
-  const pickBlock = ordersSrc.slice(pickAt, pickAt + 1200);
+  const pickBlock = ordersSrc.slice(pickAt, pickAt + 2000);
   assert.match(pickBlock, /suggestLockedNick\s*=\s*String\(state\.client/);
   assert.match(pickBlock, /suggest\s*=\s*\[\s*\]/);
   assert.match(pickBlock, /paintSuggest\(\)/);
+  assert.match(pickBlock, /nickPickGuard/);
 
   const schedAt = ordersSrc.indexOf("function scheduleSuggest");
   const sched = ordersSrc.slice(schedAt, schedAt + 900);
@@ -442,13 +502,14 @@ test("worker cardAddrPartsFromHit_ + orderFormContact fields", () => {
   assert.equal(structured.doorCode, "X");
 });
 
-test("scheduleSuggest фильтрует по liveCards", () => {
-  assert.match(ordersSrc, /if \(!liveCards\)/);
-  assert.match(ordersSrc, /Object\.keys\(liveCards\)/);
-  assert.doesNotMatch(
-    ordersSrc.slice(ordersSrc.indexOf("function scheduleSuggest"), ordersSrc.indexOf("function scheduleSuggest") + 900),
-    /loadMemory\(\)/
+test("scheduleSuggest фильтрует по liveCards + local mem (h5)", () => {
+  const sched = ordersSrc.slice(
+    ordersSrc.indexOf("function scheduleSuggest"),
+    ordersSrc.indexOf("function scheduleSuggest") + 1100
   );
+  assert.match(sched, /mergeSuggestPool_/);
+  assert.match(sched, /loadMemory\(\)/);
+  assert.doesNotMatch(sched, /if \(!liveCards\)/);
 });
 
 test("addr-from-card-h3: первый тап — pointerdown/mousedown preventDefault", () => {

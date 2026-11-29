@@ -470,6 +470,45 @@
   }
 
   /**
+   * nick-suggest-card-h5: change/blur от заменённого input#client не писать в state.
+   * node не в документе или уже не текущий #client.
+   */
+  function isStaleClientField_(node) {
+    if (!node) return true;
+    if (typeof node.isConnected === "boolean" && !node.isConnected) return true;
+    if (typeof document !== "undefined" && document.getElementById) {
+      var live = document.getElementById("client");
+      if (live && live !== node) return true;
+    }
+    return false;
+  }
+
+  /**
+   * nick-suggest-card-h5: пул подсказок = живые карточки + локальная история (как main).
+   * liveCards важнее; ZZZ_ / p_* не берём.
+   */
+  function mergeSuggestPool_(liveCards, localMem) {
+    var out = Object.create(null);
+    function put(c, fromLive) {
+      if (!c) return;
+      var nick = String(c.nick || c.name || c.client || c.label || "").trim();
+      if (!nick) return;
+      if (isTestNick_(nick)) return;
+      if (isPartnerServiceId_(nick)) return;
+      var key = nick.toUpperCase();
+      if (out[key] && !fromLive) return;
+      out[key] = c;
+    }
+    Object.keys(liveCards || {}).forEach(function (k) {
+      put(liveCards[k], true);
+    });
+    Object.keys(localMem || {}).forEach(function (k) {
+      put(localMem[k], false);
+    });
+    return out;
+  }
+
+  /**
    * nick-suggest-card-h4: ПП+БП (listSubscriptions) + партнёры по имени +
    * розница как на main — listClientProfiles целиком (тот же источник/логика).
    * Дубли схлопываются по nick. p_* / ZZZ не показываем. D1 clients не трогаем.
@@ -899,6 +938,8 @@
     fillEmptyContact: fillEmptyContact,
     applyCardContact: applyCardContact,
     liveCardsFromSources: liveCardsFromSources,
+    mergeSuggestPool_: mergeSuggestPool_,
+    isStaleClientField_: isStaleClientField_,
     isTestNick_: isTestNick_,
     isPartnerServiceId_: isPartnerServiceId_,
     isSuggestCardSub_: isSuggestCardSub_,

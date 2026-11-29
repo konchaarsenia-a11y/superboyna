@@ -40,8 +40,9 @@
   var folds = { more: false, details: false, checklist: false };
   var picker = blankPicker();
   var suggest = [];
-  var liveCards = null; // nick-suggest-card-h4: ПП/БП + партнёры + profiles как main (розница)
+  var liveCards = null; // nick-suggest-card-h4/h5: ПП/БП + партнёры + profiles + local mem
   var suggestLockedNick = ""; // nick-suggest-card-h2: после выбора подсказки — закрыть список
+  var nickPickGuard = false; // nick-suggest-card-h5: не принимать stale change во время paint после pick
   var addrSuggest = [];
   var addrSeq = 0;
   var addrTimer = null;
@@ -936,6 +937,11 @@
   function readField(node) {
     var k = node.getAttribute("data-k");
     if (!k) return;
+    // nick-suggest-card-h5: change/blur заменённого поля ника не откатывает выбранный ник
+    if (k === "client") {
+      if (nickPickGuard) return;
+      if (pay() && pay().isStaleClientField_ && pay().isStaleClientField_(node)) return;
+    }
     if (k === "dog1") state.dogNames[1] = node.value;
     else if (k === "dog2") state.dogNames[2] = node.value;
     else if (k === "priceInput") {
@@ -976,9 +982,11 @@
       paintSuggest();
       return;
     }
-    // nick-suggest-card-h1/h2: без живой карточки в D1 — не предлагаем (устаревшие ники из mem)
-    if (!liveCards) { suggest = []; paintSuggest(); return; }
-    var rows = Object.keys(liveCards).map(function (k) { return liveCards[k]; }).filter(function (p) {
+    // nick-suggest-card-h5: liveCards + локальная история телефона (как main scheduleSuggest←loadMemory)
+    var pool = pay().mergeSuggestPool_
+      ? pay().mergeSuggestPool_(liveCards, loadMemory())
+      : (liveCards || {});
+    var rows = Object.keys(pool).map(function (k) { return pool[k]; }).filter(function (p) {
       return p && p.nick && eng().scoreClientNick(p.nick, q) > 0;
     });
     rows.sort(function (a, b) { return eng().scoreClientNick(b.nick, q) - eng().scoreClientNick(a.nick, q); });
@@ -2602,27 +2610,33 @@
     if (act === "pick-client") {
       var row = suggest[Number(node.getAttribute("data-i"))];
       if (!row) return true;
-      state.client = row.nick;
-      // addr-from-card-h1 / nick-suggest-card-h2: данные живой карточки, не stale mem
-      var card = (liveCards && liveCards[String(row.nick || "").toUpperCase()]) || row;
-      if (pay() && pay().applyCardContact) pay().applyCardContact(state, card, eng());
-      else {
-        if (row.phone) state.phone = row.phone;
-        if (row.address || row.entrance || row.floor || row.flat || row.doorCode) {
-          state.address = row.address || "";
-          state.entrance = row.entrance || "";
-          state.doorCode = row.doorCode || "";
-          state.floor = row.floor || "";
-          state.flat = row.flat || "";
-          if (pay() && pay().absorbGluedAddress) pay().absorbGluedAddress(state, eng());
+      // nick-suggest-card-h5: guard от reentrant change при замене input в paint
+      nickPickGuard = true;
+      try {
+        state.client = row.nick;
+        // addr-from-card-h1 / nick-suggest-card-h2: данные живой карточки, не stale mem
+        var card = (liveCards && liveCards[String(row.nick || "").toUpperCase()]) || row;
+        if (pay() && pay().applyCardContact) pay().applyCardContact(state, card, eng());
+        else {
+          if (row.phone) state.phone = row.phone;
+          if (row.address || row.entrance || row.floor || row.flat || row.doorCode) {
+            state.address = row.address || "";
+            state.entrance = row.entrance || "";
+            state.doorCode = row.doorCode || "";
+            state.floor = row.floor || "";
+            state.flat = row.flat || "";
+            if (pay() && pay().absorbGluedAddress) pay().absorbGluedAddress(state, eng());
+          }
         }
+        if (state.entrance || state.doorCode || state.floor || state.flat) folds.details = true;
+        // nick-suggest-card-h5: выбранный ник в state, список закрыт
+        suggest = [];
+        suggestLockedNick = String(state.client || "").toUpperCase();
+        paint();
+        paintSuggest();
+      } finally {
+        nickPickGuard = false;
       }
-      if (state.entrance || state.doorCode || state.floor || state.flat) folds.details = true;
-      // nick-suggest-card-h2: закрыть список после выбора
-      suggest = [];
-      suggestLockedNick = String(state.client || "").toUpperCase();
-      paint();
-      paintSuggest();
       refreshPp();
       pullPermanentNotes();
       return true;
