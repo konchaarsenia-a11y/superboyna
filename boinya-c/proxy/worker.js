@@ -1357,14 +1357,14 @@ export default {
     var cron = String((event && event.cron) || "");
     if (cron === "* * * * *") {
       ctx.waitUntil((async function () {
-        beginCpuReqCache_(env); // cpu-cache-h1
+        env = bindCpuReqEnv_(env); // cpu-cache-h2
         try { await notifyDmProbeOnce_(env); } catch (eProbe) {}
         await stageNTick_(env, event && event.scheduledTime);
       })());
       return;
     }
     ctx.waitUntil((async function () {
-      beginCpuReqCache_(env); // cpu-cache-h1
+      env = bindCpuReqEnv_(env); // cpu-cache-h2
       await stageBMaterializeTomorrow_(env);
     })());
   },
@@ -1373,7 +1373,7 @@ export default {
       return new Response(null, { status: 204, headers: corsHeadersForRequest_(request) });
     }
 
-    beginCpuReqCache_(env); // cpu-cache-h1: кэш snap на этот fetch
+    env = bindCpuReqEnv_(env); // cpu-cache-h2: кэш строго на этот fetch
     const url = new URL(request.url);
     if (url.pathname === "/admin/week-close-dupes") {
       return weekCloseDupesAdmin_(request, env);
@@ -2360,9 +2360,10 @@ async function handleActionInner_(action, params, env, url, ctx) {
       sheetsMode: sheetsModeLabel_(env),
       sheetsFinishOnly: isSheetsFinishOnly_(env),
       weekCloseSheets: "d1-then-finishFullWeek-fromD1Close",
-      // cpu-cache-h1 tip + #775 markers; preview tip via PREVIEW_MARKER.
+      // cpu-cache-h2 tip + h1/asm-move-fresh; preview tip via PREVIEW_MARKER.
       deployMarker: [
-        String((env && env.PREVIEW_MARKER) || "cpu-cache-h1"),
+        String((env && env.PREVIEW_MARKER) || "cpu-cache-h2"),
+        "cpu-cache-h2",
         "cpu-cache-h1",
         "asm-move-fresh-h1",
         "cut-read-race-h1",
@@ -5523,20 +5524,56 @@ async function ensureMetaColumn_(env) {
   env.__metaColReady = true;
 }
 
-/** cpu-cache-h1: кэш snap_cache на один HTTP/cron-запрос (не между запросами). */
-function beginCpuReqCache_(env) {
-  if (!env) return null;
-  env.__cpuReqCache = {
+/**
+ * cpu-cache-h2: кэш на объект запроса, не на общий env.
+ * Object.create(env) — биндинги с прототипа; __cpuReqCache свой у каждого fetch/cron.
+ */
+function bindCpuReqEnv_(env) {
+  if (!env) return env;
+  const reqEnv = Object.create(env);
+  reqEnv.__cpuReqCache = {
     raw: Object.create(null),
     d1Reads: 0,
     d1Bytes: 0,
     byKey: Object.create(null)
   };
+  return reqEnv;
+}
+
+/** @deprecated cpu-cache-h1; оставлен для тестов/совместимости — пишет в env.__cpuReqCache */
+function beginCpuReqCache_(env) {
+  if (!env) return null;
+  if (!env.__cpuReqCache || typeof env.__cpuReqCache !== "object") {
+    env.__cpuReqCache = {
+      raw: Object.create(null),
+      d1Reads: 0,
+      d1Bytes: 0,
+      byKey: Object.create(null)
+    };
+  } else {
+    env.__cpuReqCache.raw = Object.create(null);
+    env.__cpuReqCache.d1Reads = 0;
+    env.__cpuReqCache.d1Bytes = 0;
+    env.__cpuReqCache.byKey = Object.create(null);
+  }
   return env.__cpuReqCache;
 }
 
 function cpuReqCache_(env) {
   return env && env.__cpuReqCache ? env.__cpuReqCache : null;
+}
+
+/** cpu-cache-h2: копия строки snap перед мутацией (не портить общий кэш). */
+function cloneSnapRow_(row) {
+  if (row == null || typeof row !== "object") return row;
+  try {
+    if (typeof structuredClone === "function") return structuredClone(row);
+  } catch (eSc) {}
+  try {
+    return JSON.parse(JSON.stringify(row));
+  } catch (eJ) {
+    return Object.assign({}, row);
+  }
 }
 
 function cpuCacheTrackRead_(cache, key, bytes) {
@@ -6066,9 +6103,8 @@ async function clearMoveEpoch_(env, matchKey) {
   const mk = normalizeMatchKey_(matchKey);
   if (!env || !env.DB || !mk) return;
   try {
-    await env.DB.prepare("DELETE FROM snap_cache WHERE cache_key = ?")
-      .bind("moveEpoch:" + mk)
-      .run();
+    // cpu-cache-h2: через delSnap_ — сброс кэша запроса
+    await delSnap_(env, "moveEpoch:" + mk);
   } catch (eEpClr) {}
 }
 
@@ -7250,8 +7286,9 @@ async function dropClientFromOpsSnaps_(env, day, client, matchKey) {
 }
 
 /**
- * asm-move-fresh-h1: sync rebuild+ЗП сборки по дням переноса,
- * чтобы getAssembly сразу видел N/wage (не 5–8с stale SWR/snap).
+ * asm-move-fresh-h1 / cpu-cache-h2: ЗП сборки сразу после переноса.
+ * Без полного rebuildAssemblyDay_ — snap уже обновлён dropClientFromOpsSnaps_/touchArriveSnaps_;
+ * только recount. Полный rebuild — если snap сборки отсутствует.
  */
 async function refreshAssemblyDaysFresh_(env, days) {
   const uniq = [];
@@ -7261,15 +7298,28 @@ async function refreshAssemblyDaysFresh_(env, days) {
   });
   for (let i = 0; i < uniq.length; i++) {
     const day = uniq[i];
+    let snap = null;
     try {
-      await rebuildAssemblyDay_(env, day);
-    } catch (eReb) {}
+      snap = await getSnapRaw_(env, "assembly:" + day);
+    } catch (eGet) {
+      snap = null;
+    }
+    // cpu-cache-h2: полный rebuild только если нет snap (иначе хватит точечного recount)
+    if (!snap || !Array.isArray(snap.clients)) {
+      try {
+        await rebuildAssemblyDay_(env, day);
+      } catch (eReb) {}
+      try {
+        snap = await getSnapRaw_(env, "assembly:" + day);
+      } catch (eGet2) {
+        snap = null;
+      }
+    }
     try {
-      const snap = await getSnapRaw_(env, "assembly:" + day);
       if (snap) await recountAssemblyWageForDay_(day, snap, env);
     } catch (eWage) {}
   }
-  return { days: uniq, deployMarker: "asm-move-fresh-h1" };
+  return { days: uniq, deployMarker: "cpu-cache-h2|asm-move-fresh-h1" };
 }
 
 function moveCutSpec_(params) {
@@ -7486,6 +7536,10 @@ async function touchArriveSnaps_(env, day, row, spec) {
       if (!foundA) asm.clients.push(Object.assign({}, card, { assembled: false, printed: false }));
       asm.flagsTouchedAt = Date.now();
       await putSnap_(env, "assembly:" + day, asm);
+      // cpu-cache-h2 / asm-move-fresh-h1: ЗП сразу после добавления карточки
+      try {
+        await recountAssemblyWageForDay_(day, asm, env);
+      } catch (eWageArr) {}
     }
   } catch (eA) {}
 }
@@ -15506,13 +15560,12 @@ async function clearTombstonesForMatch_(env, matchKey, day, clientName) {
       var keyList = Object.keys(clearKeys);
       for (var ck = 0; ck < keyList.length; ck++) {
         try {
-          await env.DB.prepare("DELETE FROM snap_cache WHERE cache_key = ?")
-            .bind("delTomb:" + String(day) + ":" + keyList[ck])
-            .run();
+          // cpu-cache-h2: delSnap_ вместо сырого DELETE
+          await delSnap_(env, "delTomb:" + String(day) + ":" + keyList[ck]);
         } catch (ePKD) {}
       }
     }
-await putSnap_(env, "deleteTombstones", { items: items });
+    await putSnap_(env, "deleteTombstones", { items: items });
   } catch (eClr) {}
 }
 
@@ -15575,9 +15628,8 @@ async function clearCalendarTombstone_(env, dateIso, matchKey, clientName) {
   var keys = Object.keys(clearKeys);
   for (var i = 0; i < keys.length; i++) {
     try {
-      await env.DB.prepare("DELETE FROM snap_cache WHERE cache_key = ?")
-        .bind("delTomb:CAL:" + iso + ":" + keys[i])
-        .run();
+      // cpu-cache-h2: delSnap_ вместо сырого DELETE
+      await delSnap_(env, "delTomb:CAL:" + iso + ":" + keys[i]);
     } catch (eDel) {}
   }
   try {
@@ -16070,9 +16122,8 @@ async function clearWriteGuard_(env, day, matchKey) {
   const mk = normalizeMatchKey_(matchKey);
   if (!env || !env.DB || !day || !mk) return;
   try {
-    await env.DB.prepare("DELETE FROM snap_cache WHERE cache_key = ?")
-      .bind("writeGuard:" + String(day) + ":" + mk)
-      .run();
+    // cpu-cache-h2: через delSnap_ — сброс кэша запроса
+    await delSnap_(env, "writeGuard:" + String(day) + ":" + mk);
   } catch (e) {}
 }
 
@@ -28234,6 +28285,8 @@ async function getSubscription_(params, env, preloadedSubs) {
   if (!found) {
     return { status: "success", found: false, nick: nick, segment: segment };
   }
+  // cpu-cache-h2: копия — sanitize/address/phone не портят listSubscriptions в кэше
+  found = cloneSnapRow_(found);
   sanitizeRaw26CalcFactCost_(found);
   if ((!found.address || !found.phone) && env) {
     try {

@@ -71,9 +71,11 @@ function makeMockDb(store) {
 
 function loadSnapApi() {
   const names = [
+    "bindCpuReqEnv_",
     "beginCpuReqCache_",
     "cpuReqCache_",
     "cpuCacheTrackRead_",
+    "cloneSnapRow_",
     "getSnapRaw_",
     "putSnap_",
     "delSnap_",
@@ -89,7 +91,8 @@ function loadSnapApi() {
     JSON,
     RegExp,
     Date,
-    Promise
+    Promise,
+    structuredClone: typeof structuredClone === "function" ? structuredClone : undefined
   });
   runInContext(names.map((n) => extractFn(workerSrc, n)).join("\n"), ctx);
   return ctx;
@@ -134,17 +137,24 @@ function hotKeyPattern(op) {
   return list.concat(week, partner, extras);
 }
 
-test("cpu-cache-h1 markers in worker", () => {
+test("cpu-cache-h1/h2 markers in worker", () => {
   assert.match(workerSrc, /cpu-cache-h1/);
+  assert.match(workerSrc, /cpu-cache-h2/);
   assert.match(workerSrc, /function beginCpuReqCache_/);
+  assert.match(workerSrc, /function bindCpuReqEnv_/);
+  assert.match(workerSrc, /function cloneSnapRow_/);
   assert.match(workerSrc, /function subscriptionRowsFromSnap_/);
-  assert.match(workerSrc, /beginCpuReqCache_\(env\);\s*\/\/ cpu-cache-h1/);
+  assert.match(workerSrc, /bindCpuReqEnv_\(env\);\s*\/\/ cpu-cache-h2/);
+  assert.match(workerSrc, /cloneSnapRow_\(found\)/);
   assert.match(workerSrc, /preloadedSubs/);
   assert.match(workerSrc, /subArrDay/);
   assert.match(workerSrc, /assembler-keep-h1/);
   assert.match(workerSrc, /nocut-skip-cut-h1/);
   assert.match(workerSrc, /asm-move-fresh-h1/);
   assert.match(workerSrc, /cut-read-race-h1/);
+  assert.match(workerSrc, /delSnap_\(env,\s*"moveEpoch:/);
+  assert.match(workerSrc, /delSnap_\(env,\s*"writeGuard:/);
+  assert.match(workerSrc, /cpu-cache-h2: полный rebuild только если нет snap/);
 });
 
 test("putSnap_ then getSnapRaw_ same request returns fresh payload", async () => {
@@ -373,7 +383,7 @@ test("bench before/after hot snaps for create/assembled/move/delete", async () =
     return { d1Reads: reads, d1Bytes: bytes, byKey: Object.assign({}, byKey) };
   }
 
-  const report = { marker: "cpu-cache-h1", ops: {} };
+  const report = { marker: "cpu-cache-h2", ops: {} };
   for (const name of Object.keys(ops)) {
     const before = await measure(name, false);
     const after = await measure(name, true);
@@ -398,9 +408,91 @@ test("bench before/after hot snaps for create/assembled/move/delete", async () =
     assert.equal(after.byKey.partnerOrders || 0, 1, name + ": partnerOrders once");
   }
 
+  // cpu-cache-h2: оценка переноса — hot snaps + точечный assembly recount (без полного rebuild)
+  const moveLightBefore = { d1Reads: 112, note: "preview after h1: move still 112 D1 / 120–247ms CPU" };
+  const moveLightAfter = {
+    d1Reads: report.ops.move.after.d1Reads,
+    d1KB: report.ops.move.after.d1KB,
+    note: "hot snaps only; full move path skips rebuildAssemblyDay_ when snap exists"
+  };
+  report.moveLight = { before: moveLightBefore, after: moveLightAfter };
+  assert.ok(report.ops.move.after.d1Reads <= 8, "move hot snaps ≤8 unique reads");
+
   try {
     mkdirSync(ART, { recursive: true });
     writeFileSync(path.join(ART, "cpu-cache-bench.json"), JSON.stringify(report, null, 2));
   } catch (eArt) {}
-  console.log("cpu-cache-h1 bench:", JSON.stringify(report));
+  console.log("cpu-cache-h2 bench:", JSON.stringify(report));
+});
+
+test("cpu-cache-h2: getSubscription clone — сырые поля в кэше не портятся", async () => {
+  const api = loadSnapApi();
+  const store = Object.create(null);
+  const env = api.bindCpuReqEnv_({ DB: makeMockDb(store) });
+  const row = {
+    nick: "aaa",
+    sheet: "ПП",
+    calcFactCost: 100,
+    clientPrice: 100,
+    statedCost: 50,
+    statedTouched: "1",
+    scheme: "RAW26",
+    address: "Street 1",
+    phone: "111"
+  };
+  await api.putSnap_(env, "listSubscriptions", { status: "success", subscriptions: [row] });
+  const list = await api.getSnapRaw_(env, "listSubscriptions");
+  const found = list.subscriptions[0];
+  const copy = api.cloneSnapRow_(found);
+  copy.calcFactCost = 50;
+  copy.clientPrice = 50;
+  copy.address = "MUTATED";
+  copy.phone = "999";
+  // upsert другой подписки пишет тот же snap из кэша
+  list.subscriptions.push({ nick: "bbb", sheet: "ПП" });
+  await api.putSnap_(env, "listSubscriptions", list);
+  const again = await api.getSnapRaw_(env, "listSubscriptions");
+  const first = again.subscriptions.find((s) => s.nick === "aaa");
+  assert.equal(first.calcFactCost, 100, "calcFactCost в кэше не изменён");
+  assert.equal(first.clientPrice, 100, "clientPrice в кэше не изменён");
+  assert.equal(first.address, "Street 1");
+  assert.equal(first.phone, "111");
+  assert.equal(again.subscriptions.some((s) => s.nick === "bbb"), true);
+  assert.match(workerSrc, /found = cloneSnapRow_\(found\)/);
+});
+
+test("cpu-cache-h2: clear via delSnap_ — чтение в том же запросе пусто", async () => {
+  const api = loadSnapApi();
+  const store = Object.create(null);
+  const env = api.bindCpuReqEnv_({ DB: makeMockDb(store) });
+  await api.putSnap_(env, "moveEpoch:ZZZ", { to: "Вторник", at: 1 });
+  await api.putSnap_(env, "writeGuard:Пн:ZZZ", { at: 1 });
+  await api.putSnap_(env, "delTomb:Пн:ZZZ", { mk: "ZZZ", at: 1 });
+  assert.ok(await api.getSnapRaw_(env, "moveEpoch:ZZZ"));
+  await api.delSnap_(env, "moveEpoch:ZZZ");
+  await api.delSnap_(env, "writeGuard:Пн:ZZZ");
+  await api.delSnap_(env, "delTomb:Пн:ZZZ");
+  assert.equal(await api.getSnapRaw_(env, "moveEpoch:ZZZ"), null);
+  assert.equal(await api.getSnapRaw_(env, "writeGuard:Пн:ZZZ"), null);
+  assert.equal(await api.getSnapRaw_(env, "delTomb:Пн:ZZZ"), null);
+  assert.match(workerSrc, /clearMoveEpoch_[\s\S]{0,200}delSnap_/);
+  assert.match(workerSrc, /clearWriteGuard_[\s\S]{0,200}delSnap_/);
+});
+
+test("cpu-cache-h2: изоляция кэша двух параллельных env", async () => {
+  const api = loadSnapApi();
+  const store = Object.create(null);
+  store.listSubscriptions = {
+    payload: JSON.stringify({ status: "success", subscriptions: [{ nick: "shared", v: 1 }] })
+  };
+  const base = { DB: makeMockDb(store) };
+  const envA = api.bindCpuReqEnv_(base);
+  const envB = api.bindCpuReqEnv_(base);
+  assert.notEqual(envA.__cpuReqCache, envB.__cpuReqCache);
+  const a1 = await api.getSnapRaw_(envA, "listSubscriptions");
+  a1.subscriptions[0].v = 99;
+  const b1 = await api.getSnapRaw_(envB, "listSubscriptions");
+  assert.equal(b1.subscriptions[0].v, 1, "мутация в envA не видна в envB");
+  assert.equal(envA.__cpuReqCache.d1Reads, 1);
+  assert.equal(envB.__cpuReqCache.d1Reads, 1);
 });
