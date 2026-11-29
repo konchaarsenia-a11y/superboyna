@@ -129,7 +129,9 @@ test("tg-dates-msg-h1: IG HTML-ссылки + текст клиенту без �
 });
 
 test("t602u deployMarker + VER 71125480", () => {
-  // после rebase: tip bot-msgs-h1|move-nocut-note-h1|ceh-pack-h1|…
+  // tip assembler-keep-h1|nocut-skip-cut-h1|bot-msgs-h1|…
+  assert.match(worker, /assembler-keep-h1/);
+  assert.match(worker, /nocut-skip-cut-h1/);
   assert.match(worker, /bot-msgs-h1/);
   assert.match(worker, /move-nocut-note-h1/);
   assert.match(worker, /ceh-pack-h1/);

@@ -2319,9 +2319,11 @@ async function handleActionInner_(action, params, env, url, ctx) {
       sheetsMode: sheetsModeLabel_(env),
       sheetsFinishOnly: isSheetsFinishOnly_(env),
       weekCloseSheets: "d1-then-finishFullWeek-fromD1Close",
-      // bot-msgs-h1 tip + prior pack markers; preview tip via PREVIEW_MARKER.
+      // assembler-keep-h1 / nocut-skip-cut-h1 tip + prior pack markers; preview tip via PREVIEW_MARKER.
       deployMarker: [
-        String((env && env.PREVIEW_MARKER) || "bot-msgs-h1"),
+        String((env && env.PREVIEW_MARKER) || "assembler-keep-h1"),
+        "nocut-skip-cut-h1",
+        "bot-msgs-h1",
         "move-nocut-note-h1",
         "ceh-pack-h1",
         "ceh-move-nocut-h1",
@@ -11172,13 +11174,18 @@ function cuttingItemsFromPeople_(people, warehouseItems) {
 }
 
 /**
- * Карточка сборки показывает человека, если это не skipAssemble.
- * «Не резать» само по себе человека со сборки не снимает — нарезка берёт те же строки.
- * Частичная дорезка остаётся частичной. Перенос (skipAssemble) не входит ни туда, ни туда.
+ * Позиции для «нарезка как сборка» (union в план).
+ * Карточка сборки: skipAssemble — вне сборки и вне нарезки.
+ * nocut-skip-cut-h1: meta.noCut + «сборка нужна» — на сборке остаётся (#621),
+ * в нарезку / дефицит / ЗП нарезчика / cut_increase — не тащим.
+ * Частичная дорезка остаётся частичной.
  */
 function peopleForAssemblyCutting_(people) {
   return (people || []).filter(function (p) {
-    return !!(p && !p.skipAssemble);
+    if (!p || p.skipAssemble) return false;
+    /* nocut-skip-cut-h1: Без нарезки не возвращаем в план нарезки */
+    if (p.noCut || /\[НЕ\s*РЕЗАТЬ\]/i.test(String(p.note || ""))) return false;
+    return true;
   }).map(function (p) {
     const mode = String(p.cutMode || "");
     const partial = mode === "partial" || !!p.topUp;
@@ -12921,6 +12928,24 @@ async function stampAssemblyDogs_(env, hit) {
   return Object.assign({}, hit, { clients: clients });
 }
 
+/**
+ * assembler-keep-h1: при той же дате дня сохранить сборщика со snap
+ * (иначе invalidate/rebuild теряет его → ЗП 0 / «не выбран»).
+ */
+function assemblyKeepAssembler_(prev, sameDate, info) {
+  const out = {};
+  if (sameDate && prev && prev.assembler && (prev.assembler.id || prev.assembler.name)) {
+    out.assembler = Object.assign({}, prev.assembler);
+  }
+  const iso = String(
+    (sameDate && prev && (prev.dateIso || (prev.assembler && prev.assembler.iso))) ||
+      (info && info.iso) ||
+      ""
+  ).slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) out.dateIso = iso;
+  return out;
+}
+
 async function rebuildAssemblyDay_(env, day) {
   if (!day) return;
   let dogDir = null;
@@ -13017,7 +13042,29 @@ async function rebuildAssemblyDay_(env, day) {
       clients.push(stampDisplayDog_(card, dogDir));
     });
   });
-  await putSnap_(env, "assembly:" + day, {
+  const keep = assemblyKeepAssembler_(prev, sameDate, info);
+  /* assembler-keep-h1: если snap уже потерял сборщика — поднять из assembly_day_wage */
+  if (sameDate && !keep.assembler && env && env.DB) {
+    try {
+      const isoRec = String(keep.dateIso || (info && info.iso) || "").slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(isoRec) && (await ensureAssemblyWage_(env))) {
+        const row = await env.DB.prepare(
+          "SELECT assembler_id, assembler_name FROM assembly_day_wage WHERE iso = ? LIMIT 1"
+        )
+          .bind(isoRec)
+          .first();
+        if (row && (row.assembler_id || row.assembler_name)) {
+          keep.assembler = {
+            id: String(row.assembler_id || ""),
+            name: String(row.assembler_name || ""),
+            iso: isoRec
+          };
+          keep.dateIso = isoRec;
+        }
+      }
+    } catch (eAsmRec) {}
+  }
+  const snap = {
     status: "success",
     day: day,
     date: info.date,
@@ -13028,8 +13075,18 @@ async function rebuildAssemblyDay_(env, day) {
     lightGramsTotal: sameDate ? (prev && prev.lightGramsTotal) || 0 : 0,
     sandbox: true,
     source: "d1",
-    flagsTouchedAt: sameDate ? Number((prev && prev.flagsTouchedAt) || 0) : 0
-  });
+    flagsTouchedAt: sameDate ? Number((prev && prev.flagsTouchedAt) || 0) : 0,
+    deployMarker: "assembler-keep-h1"
+  };
+  if (keep.dateIso) snap.dateIso = keep.dateIso;
+  if (keep.assembler) snap.assembler = keep.assembler;
+  await putSnap_(env, "assembly:" + day, snap);
+  /* assembler-keep-h1: после смены состава дня пересчитать 3×N, если сборщик известен */
+  if (sameDate && snap.assembler) {
+    try {
+      await recountAssemblyWageForDay_(day, snap, env);
+    } catch (eWageRebuild) {}
+  }
 }
 
 async function rebuildCuttingDay_(env, day) {
