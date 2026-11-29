@@ -1108,7 +1108,7 @@ async function resolveActor_(params, env) {
   };
 }
 
-const AUTH_PUBLIC_RE = /^(ping|keepWarm|health|getMyAccess|requestAccess|pollNativeAuth|getNativeLinkInfo|submitGoodboyTry|startDesktopAuth|pollDesktopAuth|previewMintInitData|previewSeedPartnerCutPlan|previewSeedPartnerRemove|previewSeedT602u)$/i;
+const AUTH_PUBLIC_RE = /^(ping|keepWarm|health|getMyAccess|requestAccess|pollNativeAuth|getNativeLinkInfo|submitGoodboyTry|startDesktopAuth|pollDesktopAuth|previewMintInitData|previewSeedPartnerCutPlan|previewSeedPartnerRemove|previewSeedT602u|previewSeedCeh12b)$/i;
 const AUTH_OWNER_RE = new RegExp(
     "^(listOwnerExpenses|saveOwnerExpense|deleteOwnerExpense|setAccessRole|setAccessTimezone|setAccessTabs|setAccessNotify|listScheduledNotifications|listAccess|listAccessFast|repairWeekMonday|" +
     "closeAllOpenDeficits|forceWeekD1Resync|undeleteWeekFromSheet|healStuckTransfers|restoreWeekFromBookings|" +
@@ -2352,6 +2352,10 @@ async function handleActionInner_(action, params, env, url, ctx) {
   /* t602u: preview сид курьера/шаблона реквизитов для live-copy проверок */
   if (/^previewSeedT602u$/i.test(a)) {
     return previewSeedT602u_(params, env);
+  }
+  /* ceh-pack-h1.12b: preview сид сборки (2 клиента) для UI ЗП по «Собран» */
+  if (/^previewSeedCeh12b$/i.test(a)) {
+    return previewSeedCeh12b_(params, env);
   }
 
   if (/^repairSubscriptionCards$/i.test(a)) {
@@ -4071,6 +4075,58 @@ async function ensureAssemblyWage_(env) {
   return true;
 }
 
+/** ceh-pack-h1.12b: N = число карточек с assembled, не «все доставки дня». */
+function countAssembledOrders_(snap) {
+  let n = 0;
+  const list = (snap && Array.isArray(snap.clients) && snap.clients) || [];
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] && list[i].assembled) n += 1;
+  }
+  return n;
+}
+
+async function persistAssemblyWageRow_(env, day, iso, id, name, N) {
+  const wage = Math.round(3 * (Number(N) || 0) * 100) / 100;
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    "INSERT INTO assembly_day_wage (iso, day_name, assembler_id, assembler_name, n, wage, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(iso) DO UPDATE SET day_name = excluded.day_name, assembler_id = excluded.assembler_id, " +
+      "assembler_name = excluded.assembler_name, n = excluded.n, wage = excluded.wage, updated_at = excluded.updated_at"
+  )
+    .bind(iso, day || "", id || "", name || "", Number(N) || 0, wage, now)
+    .run();
+  return wage;
+}
+
+/** ceh-pack-h1.12b: пересчёт ЗП сборщика по факту отметок «Собран». */
+async function recountAssemblyWageForDay_(day, snap, env) {
+  if (!(await ensureAssemblyWage_(env))) return null;
+  day = String(day || "").trim();
+  if (!day) return null;
+  snap = snap || (await getSnapRaw_(env, "assembly:" + day)) || { status: "success", day: day, clients: [] };
+  const who = snap.assembler || {};
+  const id = String(who.id || "").trim();
+  const name = String(who.name || "").trim();
+  if (!id && !name) {
+    return { N: countAssembledOrders_(snap), wage: 0, skipped: "no_assembler" };
+  }
+  let iso = String(who.iso || snap.dateIso || snap.date || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    try {
+      const info = await dayDateInfo_(env, day);
+      iso = String((info && info.iso) || "").slice(0, 10);
+    } catch (eIso) {
+      iso = "";
+    }
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return { N: countAssembledOrders_(snap), wage: 0, skipped: "need_date" };
+  const N = countAssembledOrders_(snap);
+  const wage = await persistAssemblyWageRow_(env, day, iso, id, name, N);
+  snap.assembler = Object.assign({}, who, { id: id, name: name, iso: iso, N: N, wage: wage });
+  await putSnap_(env, "assembly:" + day, snap);
+  return { N: N, wage: wage, iso: iso, assembler: snap.assembler, deployMarker: "ceh-pack-h1.12b" };
+}
+
 async function saveAssemblyAssembler_(params, env, ctx) {
   if (!(await ensureAssemblyWage_(env))) return { status: "error", message: "нет базы" };
   const day = String((params && params.day) || "").trim();
@@ -4085,16 +4141,13 @@ async function saveAssemblyAssembler_(params, env, ctx) {
   const id = String((params && (params.assemblerId || params.id)) || "").trim();
   const name = String((params && (params.assemblerName || params.name)) || "").trim();
   if (!id && !name) return { status: "error", message: "need_assembler" };
-  const N = Number(params && params.N) || 0;
-  const wage = Math.round(3 * N * 100) / 100;
-  const now = new Date().toISOString();
-  await env.DB.prepare(
-    "INSERT INTO assembly_day_wage (iso, day_name, assembler_id, assembler_name, n, wage, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT(iso) DO UPDATE SET day_name = excluded.day_name, assembler_id = excluded.assembler_id, " +
-      "assembler_name = excluded.assembler_name, n = excluded.n, wage = excluded.wage, updated_at = excluded.updated_at"
-  ).bind(iso, day, id, name, N, wage, now).run();
+  // ceh-pack-h1.12b: N не с клиента (deliveriesOfDay); считаем по отметкам «Собран» на сервере.
+  const asm = day
+    ? (await getSnapRaw_(env, "assembly:" + day)) || { status: "success", day: day, clients: [] }
+    : { status: "success", day: day, clients: [] };
+  const N = countAssembledOrders_(asm);
+  const wage = await persistAssemblyWageRow_(env, day, iso, id, name, N);
   if (day) {
-    const asm = (await getSnapRaw_(env, "assembly:" + day)) || { status: "success", day: day, clients: [] };
     asm.assembler = { id: id, name: name, iso: iso, N: N, wage: wage };
     await putSnap_(env, "assembly:" + day, asm);
   }
@@ -4106,7 +4159,8 @@ async function saveAssemblyAssembler_(params, env, ctx) {
     N: N,
     wage: wage,
     countsInCost: true,
-    countsInProfit: false
+    countsInProfit: false,
+    deployMarker: "ceh-pack-h1.12b"
   };
 }
 
@@ -17403,7 +17457,20 @@ async function setAssemblyFlag_(params, env, flag) {
   }
   snap.flagsTouchedAt = Date.now();
   await putSnap_(env, "assembly:" + day, snap);
-  return { status: "success", sandbox: true, wrote: 1, [flag]: val };
+  const out = { status: "success", sandbox: true, wrote: 1, [flag]: val };
+  // ceh-pack-h1.12b: каждая отметка/снятие «Собран» → пересчёт 3×N в assembly_day_wage + staff.
+  if (flag === "assembled") {
+    try {
+      const recounted = await recountAssemblyWageForDay_(day, snap, env);
+      if (recounted) {
+        out.N = recounted.N;
+        out.wage = recounted.wage;
+        out.assembler = recounted.assembler || snap.assembler || null;
+        out.deployMarker = "ceh-pack-h1.12b";
+      }
+    } catch (eWage) {}
+  }
+  return out;
 }
 
 async function syncOpsWriteToD1_(action, params, env, proxied) {
@@ -22662,6 +22729,9 @@ async function handleCutover_(a, params, env, ctx) {
     }
     if (/^previewSeedT602u$/i.test(a)) {
       return previewSeedT602u_(params, env);
+    }
+    if (/^previewSeedCeh12b$/i.test(a)) {
+      return previewSeedCeh12b_(params, env);
     }
     // Сотрудники статистики: ЗП в Sheets → сброс snap getStats
     if (/^(saveStatsStaff|deleteStatsStaff|setStatsCutterEnabled)$/i.test(a)) {
@@ -35086,6 +35156,147 @@ async function previewSeedT602u_(params, env) {
     cutItems: (cut.items || []).length,
     deployMarker:
       "ceh-move-nocut-h1|ceh-cut-finish-h1|courier-notgot-h1|moves-info-h1|courier-req-h1|settings-req-h1|tg-dates-msg-h1",
+    cutover: true,
+    previewIsolated: true
+  };
+}
+
+/** ceh-pack-h1.12b: preview сид сборки — 2 клиента без отметок, для UI 2×Собран→6 / снять→3. */
+async function previewSeedCeh12b_(params, env) {
+  if (String((env && env.PREVIEW_ISOLATED) || "") !== "1") {
+    return { status: "error", message: "preview_only", cutover: true };
+  }
+  if (!env || !env.DB) {
+    return { status: "error", message: "no_d1", cutover: true };
+  }
+  const day = String((params && params.day) || "Пятница");
+  const info = await dayDateInfo_(env, day).catch(function () {
+    return { date: "", iso: "" };
+  });
+  let iso = String((info && info.iso) || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    try {
+      iso = todayIsoMinskD1_();
+    } catch (eIso) {
+      iso = "2099-01-03";
+    }
+  }
+  const nick1 = "zzz_test_ceh12b_a";
+  const nick2 = "zzz_test_ceh12b_b";
+  const mk1 = normalizeMatchKey_(nick1);
+  const mk2 = normalizeMatchKey_(nick2);
+  const basket = [{ name: "Сердце", val: 100, unit: "г" }];
+  for (const row of [
+    { nick: nick1, mk: mk1, id: "ord_preview_ceh12b_a" },
+    { nick: nick2, mk: mk2, id: "ord_preview_ceh12b_b" }
+  ]) {
+    try {
+      await upsertOrderRow_(
+        env,
+        {
+          id: row.id + "_" + day,
+          date_iso: iso,
+          day_name: day,
+          client: row.nick,
+          match_key: row.mk,
+          address: "Белецкого preview ceh12b",
+          note: "preview-ceh12b",
+          phone: "",
+          basket_json: JSON.stringify(basket),
+          segment: "ПП",
+          source: "preview-ceh12b",
+          status: "active",
+          updated_at: new Date().toISOString(),
+          meta_json: JSON.stringify({ orderPrice: 10, previewSeed: "ceh-pack-h1.12b" })
+        },
+        { allowEmptyOverwrite: true }
+      );
+    } catch (eOrd) {}
+  }
+  try {
+    await ensureAssemblyWage_(env);
+    await env.DB.prepare("DELETE FROM assembly_day_wage WHERE iso = ?").bind(iso).run();
+  } catch (eWageClr) {}
+  const asm = {
+    status: "success",
+    day: day,
+    date: String((info && info.date) || isoToDmy_(iso) || ""),
+    dateIso: iso,
+    clients: [
+      {
+        name: nick1,
+        matchKey: mk1,
+        address: "Белецкого preview ceh12b",
+        basket: basket,
+        assembled: false,
+        printed: false,
+        segment: "ПП"
+      },
+      {
+        name: nick2,
+        matchKey: mk2,
+        address: "Белецкого preview ceh12b",
+        basket: basket,
+        assembled: false,
+        printed: false,
+        segment: "ПП"
+      }
+    ],
+    assembler: null,
+    fromD1: true,
+    previewSeed: "ceh-pack-h1.12b",
+    cachedAt: new Date().toISOString()
+  };
+  await putSnap_(env, "assembly:" + day, asm);
+  if (String((params && params.cleanup) || "") === "1") {
+    try {
+      await putSnap_(env, "assembly:" + day, {
+        status: "success",
+        day: day,
+        dateIso: iso,
+        clients: [],
+        assembler: null,
+        previewSeed: "ceh-pack-h1.12b-cleaned"
+      });
+    } catch (eClr) {}
+    try {
+      await ensureAssemblyWage_(env);
+      await env.DB.prepare("DELETE FROM assembly_day_wage WHERE iso = ?").bind(iso).run();
+    } catch (eW) {}
+    for (const row of [
+      { nick: nick1, mk: mk1 },
+      { nick: nick2, mk: mk2 }
+    ]) {
+      try {
+        await deleteClient_(
+          {
+            client: row.nick,
+            matchKey: row.mk,
+            day: day,
+            date: iso,
+            dateIso: iso,
+            _skipInvalidate: "1",
+            _explicitDelete: "1"
+          },
+          env
+        );
+      } catch (eDel) {}
+    }
+    return {
+      status: "success",
+      cleaned: true,
+      day: day,
+      deployMarker: "ceh-pack-h1.12b",
+      cutover: true,
+      previewIsolated: true
+    };
+  }
+  return {
+    status: "success",
+    day: day,
+    dateIso: iso,
+    clients: [nick1, nick2],
+    deployMarker: "ceh-pack-h1.12b",
     cutover: true,
     previewIsolated: true
   };

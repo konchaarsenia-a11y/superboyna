@@ -750,6 +750,7 @@
   }
 
   /* ceh-pack-h1.12: нарезчику только нарезка (без 3×N); сборщику только сборка 3×N. Ставки те же. */
+  /* ceh-pack-h1.12b: N сборщика = число «Собран» (сервер), не все доставки дня. */
   function cutOnlyWage_(G, P) {
     var lib = root.BoinyaFormulas;
     if (lib && lib.formulaParts_) return lib.formulaParts_({ G: G, P: P, N: 0 }).cut;
@@ -760,21 +761,6 @@
     var lib = root.BoinyaFormulas;
     if (lib && lib.formulaParts_) return lib.formulaParts_({ G: 0, P: 0, N: N }).assembly;
     return Math.round(3 * (Number(N) || 0) * 100) / 100;
-  }
-
-  async function deliveriesOfDay_(day) {
-    try {
-      var res = await api().apiGet({ action: "getClients", day: day }, { timeoutMs: 20000, cacheTtlMs: 15000 });
-      var list = (res && res.clients) || [];
-      var n = 0;
-      list.forEach(function (c) {
-        if (String((c && c.status) || "").toLowerCase() === "cancelled") return;
-        n += 1;
-      });
-      return n;
-    } catch (e) {
-      return 0;
-    }
   }
 
   function askStaffPerson_(title, hint) {
@@ -870,7 +856,7 @@
   }
 
   async function saveAssembler(day, picked) {
-    var N = await deliveriesOfDay_(day);
+    // ceh-pack-h1.12b: N считает сервер по отметкам «Собран», клиентский deliveriesOfDay_ не шлём.
     var res = null;
     try {
       res = await api().apiGet({
@@ -878,11 +864,11 @@
         day: day,
         assemblerId: picked.id || "",
         assemblerName: picked.name || "",
-        N: String(N),
         _: String(Date.now())
       }, { timeoutMs: 20000, cacheTtlMs: 0 });
     } catch (e) { res = null; }
     if (!res || res.status !== "success") return null;
+    var N = res.N != null ? Number(res.N) || 0 : 0;
     return {
       id: (res.assembler && res.assembler.id) || picked.id || "",
       name: (res.assembler && res.assembler.name) || picked.name || "",
@@ -898,8 +884,12 @@
 
   function assemblerLineHtml() {
     var who = asmAssembler && (asmAssembler.name || asmAssembler.id) ? (asmAssembler.name || asmAssembler.id) : "не выбран";
-    // ceh-pack-h1.12: выбор «кто сегодня собирает».
-    return '<p class="b-note">Сегодня собирает ' + esc(who) + ' · <button type="button" class="nx-link" data-act="pr-assembler">Сменить</button></p>';
+    var wageTxt = "";
+    if (asmAssembler && asmAssembler.wage != null) {
+      wageTxt = " · ЗП " + esc(String(asmAssembler.wage)) + " р (" + esc(String(asmAssembler.N != null ? asmAssembler.N : 0)) + "×3)";
+    }
+    // ceh-pack-h1.12 / .12b: выбор «кто сегодня собирает» + ЗП по «Собран».
+    return '<p class="b-note">Сегодня собирает ' + esc(who) + wageTxt + ' · <button type="button" class="nx-link" data-act="pr-assembler">Сменить</button></p>';
   }
 
   async function startCut() {
@@ -1398,9 +1388,25 @@
         : { action: "setAssembled", day: day, client: c.name, matchKey: c.matchKey || "", dogPart: c.dogPart || "", assembled: !!c.assembled };
       var res = await api().apiPost(body);
       if (!res || (res.status !== "success" && res.status !== "sent_opaque")) throw new Error("save");
+      // ceh-pack-h1.12b: сервер вернул пересчитанные N/wage после setAssembled.
+      if (patch.assembled !== undefined && res && (res.wage != null || res.N != null)) {
+        asmAssembler = Object.assign({}, asmAssembler || {}, {
+          N: res.N != null ? Number(res.N) || 0 : (asmAssembler && asmAssembler.N) || 0,
+          wage: res.wage != null ? res.wage : (asmAssembler && asmAssembler.wage) || 0
+        });
+        if (res.assembler) {
+          if (res.assembler.id) asmAssembler.id = res.assembler.id;
+          if (res.assembler.name) asmAssembler.name = res.assembler.name;
+          if (res.assembler.iso) asmAssembler.iso = res.assembler.iso;
+        }
+        paintAsm();
+      }
       var whoAsm = asmTitle(c) || c.name;
       if (patch.printed !== undefined) sh().toast(c.printed ? ("Пропечатано без лакомств: " + whoAsm) : ("Печать сброшена: " + whoAsm));
-      else sh().toast(c.assembled ? ("Собран: " + whoAsm) : ("Снято: " + whoAsm));
+      else {
+        var wageHint = asmAssembler && asmAssembler.wage != null ? (" · ЗП " + asmAssembler.wage + " р") : "";
+        sh().toast((c.assembled ? ("Собран: " + whoAsm) : ("Снято: " + whoAsm)) + wageHint);
+      }
     } catch (e) {
       c.assembled = prev.assembled;
       c.printed = prev.printed;

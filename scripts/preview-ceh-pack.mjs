@@ -118,6 +118,7 @@ const checks = {
   dryToggle: /pr-dry-toggle/.test(prodSrc),
   assembler: /Кто сегодня собирает\?/.test(prodSrc),
   cutN0: /N\s*=\s*0/.test(prodSrc),
+  wage12b: /ceh-pack-h1\.12b/.test(prodSrc) && !/async function deliveriesOfDay_/.test(prodSrc),
   missResolve: /Не найдена точка/.test(prodSrc),
   previewStub: /Preview · пуш менеджеру/.test(prodSrc),
   pushHasNick: /Клиент: zzz_test/.test(pushText),
