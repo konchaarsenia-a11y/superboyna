@@ -40,6 +40,7 @@
   var folds = { more: false, details: false, checklist: false };
   var picker = blankPicker();
   var suggest = [];
+  var liveCards = null; // nick-suggest-card-h1: только живые карточки D1
   var addrSuggest = [];
   var addrSeq = 0;
   var addrTimer = null;
@@ -225,9 +226,20 @@
   }
 
   function syncProfiles() {
-    api().apiGet({ action: "listClientProfiles" }, { timeoutMs: 20000, cacheTtlMs: 120000 }).then(function (res) {
-      if (!res || res.status !== "success" || !res.clients) return;
-      var mem = pay().mergeClientProfiles(loadMemory(), res.clients);
+    var opts = { timeoutMs: 20000, cacheTtlMs: 120000 };
+    // nick-suggest-card-h1 + addr-from-card-h1: живые карточки = подписки + профили
+    Promise.all([
+      api().apiGet({ action: "listClientProfiles" }, opts),
+      api().apiGet({ action: "listSubscriptions" }, opts)
+    ]).then(function (both) {
+      var profiles = (both[0] && both[0].status === "success" && both[0].clients) || [];
+      var subs = [];
+      if (both[1] && both[1].status === "success") {
+        subs = both[1].subscriptions || both[1].items || both[1].list || [];
+      }
+      liveCards = pay().liveCardsFromSources(profiles, subs, eng());
+      var asList = Object.keys(liveCards).map(function (k) { return liveCards[k]; });
+      var mem = pay().mergeClientProfiles(loadMemory(), asList, eng());
       try { localStorage.setItem(MEM_KEY, JSON.stringify(mem)); } catch (e) {}
       if (String(state.client || "").trim()) scheduleSuggest();
     }).catch(function () {});
@@ -928,8 +940,9 @@
   function scheduleSuggest() {
     var q = String(state.client || "").trim();
     if (q.length < 1) { suggest = []; paintSuggest(); return; }
-    var mem = loadMemory();
-    var rows = Object.keys(mem).map(function (k) { return mem[k]; }).filter(function (p) {
+    // nick-suggest-card-h1: без живой карточки в D1 — не предлагаем (устаревшие ники из mem)
+    if (!liveCards) { suggest = []; paintSuggest(); return; }
+    var rows = Object.keys(liveCards).map(function (k) { return liveCards[k]; }).filter(function (p) {
       return p && p.nick && eng().scoreClientNick(p.nick, q) > 0;
     });
     rows.sort(function (a, b) { return eng().scoreClientNick(b.nick, q) - eng().scoreClientNick(a.nick, q); });
@@ -1038,8 +1051,13 @@
     }
     var filled = false;
     if (res.cardMatch !== "ambiguous" && pay() && pay().fillEmptyContact) {
+      // addr-from-card-h1: части адреса с карточки, не только строка
       filled = pay().fillEmptyContact(state, {
-        address: res.cardAddress || "",
+        address: res.cardAddress || res.cardStreet || "",
+        entrance: res.cardEntrance || "",
+        doorCode: res.cardDoorCode || "",
+        floor: res.cardFloor || "",
+        flat: res.cardFlat || "",
         phone: res.cardPhone || "",
         dogName: res.cardDogName || "",
         dogName2: res.cardDogName2 || ""
@@ -1736,8 +1754,13 @@
     state.deliveriesN = Number(res.deliveriesN) || state.deliveriesN;
     if (res.needManualSlot && !(state.ppSlotManual >= 1)) { sh().toast("Выбери ПП 1 или ПП 2"); paint(); return; }
     if (res.cardMatch !== "ambiguous" && pay() && pay().fillEmptyContact) {
+      // addr-from-card-h1
       pay().fillEmptyContact(state, {
-        address: res.address || res.cardAddress || "",
+        address: res.address || res.cardAddress || res.cardStreet || "",
+        entrance: res.cardEntrance || res.entrance || "",
+        doorCode: res.cardDoorCode || res.doorCode || "",
+        floor: res.cardFloor || res.floor || "",
+        flat: res.cardFlat || res.flat || "",
         phone: res.phone || res.cardPhone || "",
         dogName: res.cardDogName || "",
         dogName2: res.cardDogName2 || ""
@@ -2544,20 +2567,21 @@
       var row = suggest[Number(node.getAttribute("data-i"))];
       if (!row) return true;
       state.client = row.nick;
-      if (row.phone) state.phone = row.phone;
-      if (row.address || row.entrance || row.floor || row.flat || row.doorCode) {
-        state.address = row.address || "";
-        state.entrance = row.entrance || "";
-        state.doorCode = row.doorCode || "";
-        state.floor = row.floor || "";
-        state.flat = row.flat || "";
-        if (pay() && pay().absorbGluedAddress) pay().absorbGluedAddress(state, eng());
+      // addr-from-card-h1 / nick-suggest-card-h1: данные живой карточки, не stale mem
+      var card = (liveCards && liveCards[String(row.nick || "").toUpperCase()]) || row;
+      if (pay() && pay().applyCardContact) pay().applyCardContact(state, card, eng());
+      else {
+        if (row.phone) state.phone = row.phone;
+        if (row.address || row.entrance || row.floor || row.flat || row.doorCode) {
+          state.address = row.address || "";
+          state.entrance = row.entrance || "";
+          state.doorCode = row.doorCode || "";
+          state.floor = row.floor || "";
+          state.flat = row.flat || "";
+          if (pay() && pay().absorbGluedAddress) pay().absorbGluedAddress(state, eng());
+        }
       }
-      if (row.dogNames && state.dogNames) {
-        if (row.dogNames[1] || row.dogNames["1"]) state.dogNames[1] = row.dogNames[1] || row.dogNames["1"];
-        if (row.dogNames[2] || row.dogNames["2"]) state.dogNames[2] = row.dogNames[2] || row.dogNames["2"];
-      }
-      if (row.ppPartner && state.orderType === "bp") state.ppPartner = row.ppPartner;
+      if (state.entrance || state.doorCode || state.floor || state.flat) folds.details = true;
       suggest = [];
       paint();
       refreshPp();

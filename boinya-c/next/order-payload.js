@@ -436,27 +436,85 @@
     };
   }
 
-  function mergeClientProfiles(mem, clients) {
-    var out = mem && typeof mem === "object" ? mem : {};
-    (clients || []).forEach(function (c) {
+  function cardAddrFields_(c, eng) {
+    c = c || {};
+    // addr-from-card-h1: сначала разбор строки адреса, поля карточки перекрывают
+    var fromLine = addressParts({ address: c.address || "" }, eng);
+    var street = String(c.addrStreet || c.street || "").trim() || fromLine.street || "";
+    var entrance = String(c.entrance || c.addrEntrance || "").trim() || fromLine.entrance || "";
+    var doorCode = String(c.doorCode || "").trim() || fromLine.doorCode || "";
+    var floor = String(c.floor || c.addrFloor || "").trim() || fromLine.floor || "";
+    var flat = String(c.flat || c.addrFlat || "").trim() || fromLine.flat || "";
+    return { street: street, entrance: entrance, doorCode: doorCode, floor: floor, flat: flat };
+  }
+
+  /** nick-suggest-card-h1: живые карточки из профилей + подписок (D1 snaps). */
+  function liveCardsFromSources(profiles, subscriptions, eng) {
+    var out = Object.create(null);
+    function put(c) {
       if (!c) return;
-      var nick = String(c.nick || "").trim();
+      var nick = String(c.nick || c.name || c.client || c.label || "").trim();
       if (!nick) return;
       var key = nick.toUpperCase();
+      var parts = cardAddrFields_(c, eng);
       var prev = out[key] || {};
       var bask = c.basket;
       if (typeof bask === "string") {
         try { bask = JSON.parse(bask || "[]"); } catch (e) { bask = []; }
       }
       if (!Array.isArray(bask)) bask = [];
+      // addr-from-card-h1: поля карточки важнее старого mem/prev
       out[key] = {
         nick: nick,
-        address: c.address || prev.address || "",
+        address: parts.street || c.address || prev.address || "",
+        entrance: parts.entrance || prev.entrance || "",
+        doorCode: parts.doorCode || c.doorCode || prev.doorCode || "",
+        floor: parts.floor || prev.floor || "",
+        flat: parts.flat || prev.flat || "",
+        phone: c.phone || prev.phone || "",
+        note: c.note || c.wishes || prev.note || "",
+        dogNames: c.dogNames || prev.dogNames || null,
+        basket: bask.length ? bask : (prev.basket || []),
+        orderType: c.source || c.orderType || c.sheet || c.segment || prev.orderType || "",
+        ppPartner: c.ppPartner || prev.ppPartner || "",
+        fromCard: true,
+        updatedAt: Date.now()
+      };
+    }
+    (subscriptions || []).forEach(put);
+    (profiles || []).forEach(put);
+    return out;
+  }
+
+  function mergeClientProfiles(mem, clients, eng) {
+    var out = mem && typeof mem === "object" ? mem : {};
+    (clients || []).forEach(function (c) {
+      if (!c) return;
+      var nick = String(c.nick || c.name || c.client || "").trim();
+      if (!nick) return;
+      var key = nick.toUpperCase();
+      var prev = out[key] || {};
+      var parts = cardAddrFields_(c, eng);
+      var bask = c.basket;
+      if (typeof bask === "string") {
+        try { bask = JSON.parse(bask || "[]"); } catch (e) { bask = []; }
+      }
+      if (!Array.isArray(bask)) bask = [];
+      // addr-from-card-h1: карточка перекрывает stale mem; mem только для пустых полей карточки
+      out[key] = {
+        nick: nick,
+        address: parts.street || c.address || prev.address || "",
+        entrance: parts.entrance || prev.entrance || "",
+        doorCode: parts.doorCode || c.doorCode || prev.doorCode || "",
+        floor: parts.floor || prev.floor || "",
+        flat: parts.flat || prev.flat || "",
         phone: c.phone || prev.phone || "",
         note: c.note || prev.note || "",
+        dogNames: c.dogNames || prev.dogNames || null,
         basket: bask.length ? bask : (prev.basket || []),
-        orderType: c.source || c.orderType || prev.orderType || "",
+        orderType: c.source || c.orderType || c.sheet || prev.orderType || "",
         ppPartner: c.ppPartner || prev.ppPartner || "",
+        fromCard: true,
         updatedAt: Date.now()
       };
     });
@@ -625,37 +683,48 @@
     return state.address !== raw;
   }
 
+  /**
+   * addr-from-card-h1: пустые поля формы добираем из карточки поштучно
+   * (раньше «все пустые» — залипшая кв. из mem блокировала подъезд/этаж).
+   */
   function fillEmptyContact(state, card, eng) {
     state = state || {};
     card = card || {};
     var changed = false;
-    var addr = String(card.address || "").trim();
-    var emptyAddr = !String(state.address || "").trim() &&
-      !String(state.entrance || "").trim() &&
-      !String(state.floor || "").trim() &&
-      !String(state.flat || "").trim() &&
-      !String(state.doorCode || "").trim();
-    if (addr && emptyAddr) {
-      state.address = addr;
+    var parts = cardAddrFields_({
+      address: card.address || "",
+      entrance: card.entrance || card.addrEntrance || "",
+      doorCode: card.doorCode || "",
+      floor: card.floor || card.addrFloor || "",
+      flat: card.flat || card.addrFlat || ""
+    }, eng);
+    if (!String(state.address || "").trim() && (parts.street || card.address)) {
+      state.address = parts.street || String(card.address || "").trim();
       absorbGluedAddress(state, eng);
+      parts = cardAddrFields_({
+        address: state.address,
+        entrance: state.entrance || parts.entrance,
+        doorCode: state.doorCode || parts.doorCode,
+        floor: state.floor || parts.floor,
+        flat: state.flat || parts.flat
+      }, eng);
       changed = true;
-    } else if (
-      addr &&
-      String(state.address || "").trim() &&
-      !String(state.entrance || "").trim() &&
-      !String(state.floor || "").trim() &&
-      !String(state.flat || "").trim() &&
-      !String(state.doorCode || "").trim()
-    ) {
-      var cardParts = addressParts({ address: addr }, eng);
-      var mine = addressCompact_(state.address);
-      var theirs = addressCompact_(cardParts.street);
-      if (mine && theirs && (mine === theirs || theirs.indexOf(mine) === 0 || mine.indexOf(theirs) === 0)) {
-        if (cardParts.entrance) { state.entrance = cardParts.entrance; changed = true; }
-        if (cardParts.doorCode) { state.doorCode = cardParts.doorCode; changed = true; }
-        if (cardParts.floor) { state.floor = cardParts.floor; changed = true; }
-        if (cardParts.flat) { state.flat = cardParts.flat; changed = true; }
-      }
+    }
+    if (!String(state.entrance || "").trim() && parts.entrance) {
+      state.entrance = parts.entrance;
+      changed = true;
+    }
+    if (!String(state.doorCode || "").trim() && parts.doorCode) {
+      state.doorCode = parts.doorCode;
+      changed = true;
+    }
+    if (!String(state.floor || "").trim() && parts.floor) {
+      state.floor = parts.floor;
+      changed = true;
+    }
+    if (!String(state.flat || "").trim() && parts.flat) {
+      state.flat = parts.flat;
+      changed = true;
     }
     if (card.phone && !String(state.phone || "").trim()) {
       state.phone = String(card.phone).trim();
@@ -671,6 +740,30 @@
       changed = true;
     }
     return changed;
+  }
+
+  /** addr-from-card-h1: выбор подсказки / явная карточка — поля карточки побеждают. */
+  function applyCardContact(state, card, eng) {
+    state = state || {};
+    card = card || {};
+    var parts = cardAddrFields_(card, eng);
+    if (parts.street) state.address = parts.street;
+    else if (String(card.address || "").trim()) state.address = String(card.address).trim();
+    if (parts.entrance) state.entrance = parts.entrance;
+    if (parts.doorCode) state.doorCode = parts.doorCode;
+    else if (card.doorCode) state.doorCode = String(card.doorCode).trim();
+    if (parts.floor) state.floor = parts.floor;
+    if (parts.flat) state.flat = parts.flat;
+    if (card.phone) state.phone = String(card.phone).trim();
+    state.dogNames = state.dogNames || { 1: "", 2: "" };
+    if (card.dogNames) {
+      if (card.dogNames[1] || card.dogNames["1"]) state.dogNames[1] = card.dogNames[1] || card.dogNames["1"];
+      if (card.dogNames[2] || card.dogNames["2"]) state.dogNames[2] = card.dogNames[2] || card.dogNames["2"];
+    }
+    if (card.dogName && !String(state.dogNames[1] || "").trim()) state.dogNames[1] = String(card.dogName).trim();
+    if (card.dogName2 && !String(state.dogNames[2] || "").trim()) state.dogNames[2] = String(card.dogName2).trim();
+    if (card.ppPartner) state.ppPartner = card.ppPartner;
+    return state;
   }
 
   function formHasData(state) {
@@ -758,6 +851,9 @@
     addressLossless: addressLossless,
     absorbGluedAddress: absorbGluedAddress,
     fillEmptyContact: fillEmptyContact,
+    applyCardContact: applyCardContact,
+    liveCardsFromSources: liveCardsFromSources,
+    cardAddrFields_: cardAddrFields_,
     scrubIgPasteDeliveries: scrubIgPasteDeliveries,
     filterIgItemsDeliveryNoise: filterIgItemsDeliveryNoise,
     buildSaveBookingParams: buildSaveBookingParams,

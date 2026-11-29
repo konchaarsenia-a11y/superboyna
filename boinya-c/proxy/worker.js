@@ -2355,9 +2355,12 @@ async function handleActionInner_(action, params, env, url, ctx) {
       sheetsMode: sheetsModeLabel_(env),
       sheetsFinishOnly: isSheetsFinishOnly_(env),
       weekCloseSheets: "d1-then-finishFullWeek-fromD1Close",
-      // asm-move-fresh-h1 / cut-read-race-h1 tip + prior pack markers; preview tip via PREVIEW_MARKER.
+      // addr-from-card-h1 / nick-suggest-card-h1 tip + #775 markers; preview tip via PREVIEW_MARKER.
       deployMarker: [
-        String((env && env.PREVIEW_MARKER) || "asm-move-fresh-h1"),
+        String((env && env.PREVIEW_MARKER) || "addr-from-card-h1"),
+        "addr-from-card-h1",
+        "nick-suggest-card-h1",
+        "asm-move-fresh-h1",
         "cut-read-race-h1",
         "assembler-keep-h1",
         "nocut-skip-cut-h1",
@@ -2371,7 +2374,12 @@ async function handleActionInner_(action, params, env, url, ctx) {
         "courier-req-h1",
         "settings-req-h1",
         "tg-dates-msg-h1"
-      ].filter(Boolean).join("|"),
+      ]
+        .filter(Boolean)
+        .filter(function (m, i, a) {
+          return a.indexOf(m) === i;
+        })
+        .join("|"),
       previewIsolated: String((env && env.PREVIEW_ISOLATED) || "") === "1",
       bpLifecycle: "done7d-archive/refuse14d+survey-choices"
     };
@@ -15121,6 +15129,28 @@ async function saveOrder_(params, env, asBooking) {
   try {
     meta = await clampPpOrderSlotToCard_(env, client, meta, segSave);
   } catch (eClampPp) {}
+
+  // addr-from-card-h1: пустые части адреса нового заказа — с живой карточки (старые заказы не трогаем)
+  try {
+    const needAddr =
+      !String(params.address || "").trim() ||
+      !String(meta.entrance || "").trim() ||
+      !String(meta.floor || "").trim() ||
+      !String(meta.flat || "").trim() ||
+      !String(meta.doorCode || "").trim();
+    if (needAddr) {
+      const card = await orderFormContact_(client, env);
+      if (card && card.cardMatch !== "ambiguous") {
+        if (!String(params.address || "").trim() && (card.cardStreet || card.cardAddress)) {
+          params.address = card.cardStreet || card.cardAddress;
+        }
+        if (!String(meta.entrance || "").trim() && card.cardEntrance) meta.entrance = card.cardEntrance;
+        if (!String(meta.doorCode || "").trim() && card.cardDoorCode) meta.doorCode = card.cardDoorCode;
+        if (!String(meta.floor || "").trim() && card.cardFloor) meta.floor = card.cardFloor;
+        if (!String(meta.flat || "").trim() && card.cardFlat) meta.flat = card.cardFlat;
+      }
+    }
+  } catch (eAddrCard) {}
 
   // orders-pack2 #19: смена ника = UPDATE той же строки (не soft-delete + insert).
   // UI шлёт matchKey=старый; новый ключ — из client. PK составной: id может
@@ -30433,9 +30463,35 @@ function stampPpCoefIntoWishesD1_(wishes, coef) {
   return (base + (base ? " " : "") + tag).trim();
 }
 
+/** addr-from-card-h1: разобрать части адреса карточки (поля или строка). */
+function cardAddrPartsFromHit_(hit) {
+  const out = { street: "", entrance: "", doorCode: "", floor: "", flat: "", line: "" };
+  if (!hit) return out;
+  const door = String(hit.doorCode != null ? hit.doorCode : "").trim();
+  const entrance = String(hit.entrance || hit.addrEntrance || "").trim();
+  const floor = String(hit.floor || hit.addrFloor || "").trim();
+  const flat = String(hit.flat || hit.addrFlat || "").trim();
+  const streetField = String(hit.addrStreet || hit.street || "").trim();
+  const line = String(hit.address || "").trim();
+  const parsed = parseAddress_(line || "");
+  out.street = streetField || parsed.street || line;
+  out.entrance = entrance || parsed.entrance || "";
+  out.floor = floor || parsed.floor || "";
+  out.flat = flat || parsed.flat || "";
+  out.doorCode = door;
+  out.line = line || composeAddress_(out.street, out.entrance, out.floor, out.flat);
+  if (!out.street && out.line) out.street = parseAddress_(out.line).street || out.line;
+  return out;
+}
+
 async function orderFormContact_(nick, env) {
   const out = {
     cardAddress: "",
+    cardStreet: "",
+    cardEntrance: "",
+    cardDoorCode: "",
+    cardFloor: "",
+    cardFlat: "",
     cardPhone: "",
     cardDogName: "",
     cardDogName2: "",
@@ -30476,7 +30532,14 @@ async function orderFormContact_(nick, env) {
     }
   }
   if (hit) {
-    out.cardAddress = String(hit.address || "").trim();
+    // addr-from-card-h1: части с карточки подписки, не только address-строка
+    const parts = cardAddrPartsFromHit_(hit);
+    out.cardAddress = parts.line || String(hit.address || "").trim();
+    out.cardStreet = parts.street || "";
+    out.cardEntrance = parts.entrance || "";
+    out.cardDoorCode = parts.doorCode || "";
+    out.cardFloor = parts.floor || "";
+    out.cardFlat = parts.flat || "";
     out.cardPhone = String(hit.phone || "").trim();
     const dogs = namesFromDogSource_(hit);
     out.cardDogName = dogs[1] || "";
@@ -30486,7 +30549,17 @@ async function orderFormContact_(nick, env) {
     out.cardNick = String(hit.nick || hit.label || "");
     out.cardMatch = how || "pp";
   }
-  if (env && env.DB && nickKey && (!out.cardAddress || !out.cardPhone || !out.cardDogName)) {
+  if (
+    env &&
+    env.DB &&
+    nickKey &&
+    (!out.cardAddress ||
+      !out.cardPhone ||
+      !out.cardDogName ||
+      !out.cardEntrance ||
+      !out.cardFloor ||
+      !out.cardFlat)
+  ) {
     try {
       const row = await env.DB.prepare(
         "SELECT nick, phone, address, dogs_json, note FROM clients WHERE match_key = ? LIMIT 1"
@@ -30494,7 +30567,13 @@ async function orderFormContact_(nick, env) {
         .bind(nickKey)
         .first();
       if (row) {
+        const parts = cardAddrPartsFromHit_({ address: row.address });
+        // addr-from-card-h1: clients D1 дополняет пустые поля карточки
         if (!out.cardAddress && row.address) out.cardAddress = String(row.address).trim();
+        if (!out.cardStreet && parts.street) out.cardStreet = parts.street;
+        if (!out.cardEntrance && parts.entrance) out.cardEntrance = parts.entrance;
+        if (!out.cardFloor && parts.floor) out.cardFloor = parts.floor;
+        if (!out.cardFlat && parts.flat) out.cardFlat = parts.flat;
         if (!out.cardPhone && row.phone) out.cardPhone = String(row.phone).trim();
         const dogs = namesFromDogSource_(row);
         try {
@@ -30524,6 +30603,11 @@ async function attachOrderFormContact_(res, nick, env) {
   try {
     const c = await orderFormContact_(nick, env);
     res.cardAddress = c.cardAddress || "";
+    res.cardStreet = c.cardStreet || "";
+    res.cardEntrance = c.cardEntrance || "";
+    res.cardDoorCode = c.cardDoorCode || "";
+    res.cardFloor = c.cardFloor || "";
+    res.cardFlat = c.cardFlat || "";
     res.cardPhone = c.cardPhone || "";
     res.cardDogName = c.cardDogName || "";
     res.cardDogName2 = c.cardDogName2 || "";
