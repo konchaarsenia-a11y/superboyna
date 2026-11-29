@@ -116,6 +116,12 @@ vm.runInContext(
     extractFn_(workerSrc, "handleAction_"),
     extractFn_(workerSrc, "stampVarkaAdminOwner_"),
     extractFn_(workerSrc, "cutoverPartnerGetMe_"),
+    extractFn_(workerSrc, "partnerAdminRoleNorm_"),
+    extractFn_(workerSrc, "partnerAdminRowOpen_"),
+    extractFn_(workerSrc, "partnerAdminRowMatch_"),
+    extractFn_(workerSrc, "partnerAdminIdsFromRows_"),
+    extractFn_(workerSrc, "partnerAdminReadScope_"),
+    extractFn_(workerSrc, "partnerAdminScopePayload_"),
     "this.__t = { handleAction_, signDesktopSession_, cutoverPartnerGetMe_ };"
   ].join("\n"),
   sb

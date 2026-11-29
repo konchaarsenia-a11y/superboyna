@@ -1863,6 +1863,19 @@ async function handleAction_(action, params, env, url, ctx, request) {
       params.username = signedUser;
       params.actorUsername = signedUser;
     }
+    // partner-admin-role: подпись уже есть. Справочник и предложения — только owner all,
+    // owner (свои точки) или сотрудник с вкладкой «Партнёры». Остальным forbidden, до чтения D1.
+    let partnerScope = null;
+    if (/^(partnerListAdmin|partnerListSuggestions)$/i.test(a)) {
+      try {
+        partnerScope = await partnerAdminReadScope_(actor, params, env);
+      } catch (eScope) {
+        partnerScope = { level: "deny", pointIds: [] };
+      }
+      if (!partnerScope || partnerScope.level === "deny") {
+        return { status: "error", message: "forbidden", action: a };
+      }
+    }
     // X-Varka-Admin-Key: owner для этих двух action. gasProxy_ прокинет _actorTid + _wk.
     if (varkaServiceAuth) stampVarkaAdminOwner_(params);
     // v71116013: хаб «кому заявки» = ключ partner_order (оверрайды людей); только проверенный owner
@@ -1886,13 +1899,18 @@ async function handleAction_(action, params, env, url, ctx, request) {
         authInvalidateRole_();
       } catch (eAp) {}
     }
-    if (a === "partnerListAdmin" && actor.isOwner && pres && pres.status === "success") {
+    let out = pres;
+    if (a === "partnerListAdmin" && actor.isOwner && out && out.status === "success") {
       try {
-        await partnerMigrateHubNotifyOnce_(env, pres, params, ctx);
-        return await notifyEnrichPartnerAdmin_(env, pres);
+        await partnerMigrateHubNotifyOnce_(env, out, params, ctx);
+        out = await notifyEnrichPartnerAdmin_(env, out);
       } catch (eEn) {}
     }
-    return pres;
+    // partner-admin-role: owner без owner all не получает чужие точки, ники и Telegram ID.
+    if (partnerScope && partnerScope.level === "points" && out && out.status === "success") {
+      out = partnerAdminScopePayload_(a, out, partnerScope.pointIds);
+    }
+    return out;
   }
   if (a === "getMyAccess") return authGetMyAccess_(params, actor, env, ctx);
   if (a === "requestAccess") {
@@ -34831,23 +34849,176 @@ async function partnerSuggestPartnerWorker_(params, env) {
   };
 }
 
-async function partnerSuggestCanManageWorker_(params, env) {
-  var tid = String((params && params.telegramId) || "").trim();
-  if (!tid) return false;
-  // roles-audit: только проверенная identity; право = owner или вкладка «Партнёры» (пресет/кастом)
-  if (typeof _authEnforceFlag !== "undefined" && _authEnforceFlag && String((params && params._authVerified) || "") !== "1") return false;
-  try {
-    var r = await authLookupRole_(tid, env);
-    if (r.role === "owner") return true;
-    if (!/^(none|pending|denied)$/.test(r.role) && authHasTab_(r.tabs, "partnerHubScreen")) return true;
-  } catch (eR) {}
+function partnerAdminRoleNorm_(role) {
+  const s = String(role || "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  if (s === "owner all" || s === "ownerall") return "owner_all";
+  return s;
+}
+
+function partnerAdminRowOpen_(row) {
+  if (!row || row.active === false) return false;
+  const st = String(row.status || "active").toLowerCase();
+  return st !== "inactive" && st !== "revoked" && st !== "deleted" && st !== "pending" && st !== "denied";
+}
+
+function partnerAdminRowMatch_(row, tid, user) {
+  const rtid = String(row.telegramId || "").trim();
+  const ru = String(row.username || "").replace(/^@/, "").trim().toLowerCase();
+  if (tid && rtid && tid === rtid) return true;
+  if (user && ru && user === ru) return true;
   return false;
 }
 
+function partnerAdminIdsFromRows_(rows, points) {
+  const ids = {};
+  const nets = {};
+  (rows || []).forEach(function (row) {
+    const pts = Array.isArray(row.pointIds) ? row.pointIds : [];
+    if (!pts.length && row.networkId) nets[String(row.networkId)] = true;
+    pts.forEach(function (id) {
+      const v = String(id || "").trim();
+      if (v) ids[v] = true;
+    });
+  });
+  (points || []).forEach(function (p) {
+    if (p && p.id && nets[String(p.networkId || "")]) ids[String(p.id)] = true;
+  });
+  return Object.keys(ids);
+}
+
+/** partner-admin-role: all — весь справочник, points — свои точки, deny — forbidden. Роль из проверенного tid. */
+async function partnerAdminReadScope_(actor, params, env) {
+  const enforce = typeof _authEnforceFlag === "undefined" ? true : !!_authEnforceFlag;
+  const verified = actor ? !!actor.verified : String((params && params._authVerified) || "") === "1";
+  if (enforce && !verified) return { level: "deny", pointIds: [] };
+  const tid = String((actor && actor.tid) || (params && params.telegramId) || "").trim();
+  if (!tid) return { level: "deny", pointIds: [] };
+  const user = String((actor && actor.username) || (params && params.username) || "")
+    .replace(/^@/, "")
+    .trim()
+    .toLowerCase();
+  const ownerAll = {};
+  authOwnerIds_(env).forEach(function (id) {
+    if (id) ownerAll[String(id)] = true;
+  });
+  const canonT = typeof PARTNER_CANON_OWNER_TIDS !== "undefined" ? PARTNER_CANON_OWNER_TIDS : [];
+  canonT.forEach(function (id) {
+    if (id) ownerAll[String(id)] = true;
+  });
+  const canonU = {};
+  const canonUsers = typeof PARTNER_CANON_OWNER_USERS !== "undefined" ? PARTNER_CANON_OWNER_USERS : [];
+  canonUsers.forEach(function (u) {
+    const n = String(u || "").replace(/^@/, "").trim().toLowerCase();
+    if (n) canonU[n] = true;
+  });
+  // 650923866 — OWNER_TELEGRAM_IDS, 827494606 — PARTNER_OWNER_TIDS. Оба видят все точки.
+  if (ownerAll[tid] || (user && canonU[user])) return { level: "all", pointIds: [] };
+
+  let role = String((actor && actor.role) || "").toLowerCase();
+  let tabs = actor && Array.isArray(actor.tabs) ? actor.tabs : null;
+  if (!actor) {
+    try {
+      const looked = await authLookupRole_(tid, env);
+      role = String((looked && looked.role) || "").toLowerCase();
+      tabs = (looked && looked.tabs) || [];
+    } catch (eLook) {
+      role = "";
+      tabs = [];
+    }
+  }
+  // Сотрудник Бойни: вкладка partnerHubScreen (пресет manager/all или ручная выдача). Роль owner — отдельно, только свои точки.
+  if (role && !/^(none|pending|denied|owner)$/.test(role) && authHasTab_(tabs || [], "partnerHubScreen")) {
+    return { level: "all", pointIds: [] };
+  }
+
+  let admin = null;
+  try {
+    admin = await getSnapRaw_(env, "partnerListAdmin");
+  } catch (eAd) {
+    admin = null;
+  }
+  const points = admin && Array.isArray(admin.points) ? admin.points : [];
+  const access = admin && Array.isArray(admin.access) ? admin.access : [];
+  const mine = [];
+  for (let i = 0; i < access.length; i++) {
+    const row = access[i];
+    if (!partnerAdminRowOpen_(row) || !partnerAdminRowMatch_(row, tid, user)) continue;
+    mine.push(row);
+  }
+  for (let j = 0; j < mine.length; j++) {
+    if (partnerAdminRoleNorm_(mine[j].role) === "owner_all") return { level: "all", pointIds: [] };
+  }
+  const ownerRows = mine.filter(function (row) {
+    return partnerAdminRoleNorm_(row.role) === "owner";
+  });
+  if (role === "owner" || ownerRows.length) {
+    const src = ownerRows.length ? ownerRows : mine;
+    return { level: "points", pointIds: partnerAdminIdsFromRows_(src, points) };
+  }
+  return { level: "deny", pointIds: [] };
+}
+
+function partnerAdminScopePayload_(action, payload, pointIds) {
+  // partner-admin-role: в ответе остаются только свои точки и люди этих точек.
+  if (!payload || payload.status !== "success") return payload;
+  const allow = {};
+  (pointIds || []).forEach(function (id) {
+    const v = String(id || "").trim();
+    if (v) allow[v] = true;
+  });
+  if (String(action || "") === "partnerListSuggestions") {
+    const items = (Array.isArray(payload.suggestions) ? payload.suggestions : []).filter(function (it) {
+      const pid = String((it && (it.pointId || it.locationId)) || "").trim();
+      return !!(pid && allow[pid]);
+    });
+    let fresh = 0;
+    items.forEach(function (it) {
+      if (it && String(it.status || "") === "новое") fresh++;
+    });
+    return Object.assign({}, payload, { suggestions: items, newCount: fresh });
+  }
+  const pts = (Array.isArray(payload.points) ? payload.points : []).filter(function (p) {
+    return p && allow[String(p.id || "")];
+  });
+  const netOk = {};
+  pts.forEach(function (p) {
+    if (p.networkId) netOk[String(p.networkId)] = true;
+  });
+  const networks = (Array.isArray(payload.networks) ? payload.networks : []).filter(function (n) {
+    return n && netOk[String(n.id || "")];
+  });
+  const access = (Array.isArray(payload.access) ? payload.access : []).filter(function (row) {
+    if (!row) return false;
+    const ids = Array.isArray(row.pointIds) ? row.pointIds : [];
+    for (let i = 0; i < ids.length; i++) {
+      if (allow[String(ids[i] || "")]) return true;
+    }
+    if (!ids.length && row.networkId && netOk[String(row.networkId)]) return true;
+    return false;
+  });
+  const out = Object.assign({}, payload, { points: pts, networks: networks, access: access });
+  delete out.notifyCandidates;
+  delete out.notifyRecipients;
+  delete out.notifyRecipientsLegacy;
+  return out;
+}
+
+async function partnerSuggestCanManageWorker_(params, env) {
+  // partner-admin-role: тот же допуск, что у partnerListAdmin.
+  try {
+    var scope = await partnerAdminReadScope_(null, params, env);
+    return !!(scope && scope.level !== "deny");
+  } catch (eM) {
+    return false;
+  }
+}
+
 async function partnerListSuggestionsWorker_(params, env, ctx) {
-  var can = false;
-  try { can = await partnerSuggestCanManageWorker_(params, env); } catch (eC) { can = false; }
-  if (!can) return { status: "error", message: "owner_only", cutover: true, fromD1: true, fromGas: false };
+  var scope = { level: "deny", pointIds: [] };
+  try { scope = await partnerAdminReadScope_(null, params, env); } catch (eC) { scope = { level: "deny", pointIds: [] }; }
+  if (!scope || scope.level === "deny") {
+    return { status: "error", message: "forbidden", cutover: true, fromD1: true, fromGas: false };
+  }
   var snap = null;
   try { snap = await getSnapRaw_(env, "partnerSuggestions"); } catch (eS) {
     console.log("partnerSuggestions", JSON.stringify({
@@ -34858,7 +35029,7 @@ async function partnerListSuggestionsWorker_(params, env, ctx) {
     return { status: "error", message: "partner_suggestions_unavailable", fromD1: true, fromGas: false };
   }
   var items = snap && Array.isArray(snap.suggestions) ? snap.suggestions : [];
-  return {
+  var pack = {
     status: "success",
     suggestions: items,
     newCount: partnerSuggestNewCount_(items),
@@ -34867,6 +35038,9 @@ async function partnerListSuggestionsWorker_(params, env, ctx) {
     fromGas: false,
     d1Verified: true
   };
+  // partner-admin-role: owner видит предложения только своих точек.
+  if (scope.level === "points") pack = partnerAdminScopePayload_("partnerListSuggestions", pack, scope.pointIds);
+  return pack;
 }
 
 async function partnerSetSuggestionStatusWorker_(params, env) {
