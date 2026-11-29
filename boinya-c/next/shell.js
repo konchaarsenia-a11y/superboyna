@@ -371,7 +371,10 @@
   }
 
   function syncKeyboard() {
-    var on = fieldFocused() || viewportSquashed();
+    /* ceh-bottom-nav-h1: #nxNav скрыт только пока фокус в текстовом поле.
+       Раньше `fieldFocused() || viewportSquashed()` оставлял nx-kb после blur,
+       если visualViewport ещё «сжат» (Telegram/chrome) — меню не возвращалось. */
+    var on = fieldFocused();
     document.body.classList.toggle("nx-kb", on);
     if (on) liftField();
     else clearLift();
