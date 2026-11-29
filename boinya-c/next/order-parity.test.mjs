@@ -258,10 +258,10 @@ test("профили, черновик заказа и дефицит после
   assert.equal(pay.warehouseAlertOpen({ count: 0, clientDeficits: [], totalDeficits: [] }), false);
   assert.equal(pay.warehouseAlertOpen({ clientDeficits: [{ name: "Лёгкое", deficit: 1 }] }), true);
   const orders = fs.readFileSync(path.join(dir, "orders.js"), "utf8");
-  // nick-suggest-card-h3: живые карточки из подписок + партнёров, не listClientProfiles
+  // nick-suggest-card-h4: ПП/БП + партнёры + listClientProfiles (розница как main)
   assert.match(orders, /listSubscriptions/);
   assert.match(orders, /listPartners/);
-  assert.doesNotMatch(orders, /listClientProfiles/);
+  assert.match(orders, /listClientProfiles/);
   assert.match(orders, /suggestAddress/);
   assert.match(orders, /checkOrderWarehouse/);
   assert.match(orders, /superboyna_order_form_draft_v1/);

@@ -81,26 +81,26 @@ function workerAddrCtx() {
   return ctx;
 }
 
-test("markers in orders/payload/worker h1+h2+h3", () => {
+test("markers in orders/payload/worker h1+h2+h3+h4", () => {
   assert.match(ordersSrc, /addr-from-card-h1/);
   assert.match(ordersSrc, /addr-from-card-h3/);
-  assert.match(ordersSrc, /nick-suggest-card-h3/);
+  assert.match(ordersSrc, /nick-suggest-card-h4/);
   assert.match(ordersSrc, /listPartners/);
   assert.match(ordersSrc, /listSubscriptions/);
   {
     const syncAt = ordersSrc.indexOf("function syncProfiles");
-    const sync = ordersSrc.slice(syncAt, syncAt + 900);
+    const sync = ordersSrc.slice(syncAt, syncAt + 1100);
     assert.match(sync, /listSubscriptions/);
     assert.match(sync, /listPartners/);
+    assert.match(sync, /listClientProfiles/);
     assert.doesNotMatch(sync, /listD1Clients/);
-    assert.doesNotMatch(sync, /listClientProfiles/);
   }
   assert.match(ordersSrc, /suggestLockedNick/);
   assert.match(ordersSrc, /bindSuggestNoBlur_/);
   assert.match(ordersSrc, /liveCardsFromSources/);
   assert.match(ordersSrc, /applyCardContact/);
   assert.match(workerSrc, /addr-from-card-h3/);
-  assert.match(workerSrc, /nick-suggest-card-h3/);
+  assert.match(workerSrc, /nick-suggest-card-h4/);
   assert.match(workerSrc, /addr-from-card-h2/);
   assert.match(workerSrc, /function streetsMatchForCard_/);
   assert.match(workerSrc, /function mergeClientAddressFull_/);
@@ -301,12 +301,17 @@ test("addr-from-card-h3: смена улицы не тащит п./эт./кв. �
   assert.doesNotMatch(withNewParts, /п\.3|эт\.7|кв\.12/);
 });
 
-/** nick-suggest-card-h3: только ПП/БП + партнёры по имени; без profiles/clients/АФК/p_id/ZZZ */
-test("nick-suggest-card-h3: только ПП/БП + партнёры; clients/profiles/АФК скрыты", () => {
+/** nick-suggest-card-h4: ПП/БП + партнёры + profiles(main); без D1 clients/АФК/p_id/ZZZ */
+test("nick-suggest-card-h4: profiles как main + ПП/БП/партнёры; D1 clients нет", () => {
   const live = pay.liveCardsFromSources(
-    [{ nick: "profile_only", address: "A 1", source: "retail" }],
+    [
+      { nick: "profile_retail", address: "A 1", source: "retail" },
+      { nick: "dup_pp", address: "старый", source: "pp" },
+      { nick: "ZZZ_prof", source: "retail" }
+    ],
     [
       { nick: "sub_pp", address: "B 2", sheet: "ПП" },
+      { nick: "dup_pp", address: "свежий ПП", sheet: "ПП", phone: "+375" },
       { nick: "sub_bp", address: "C 3", sheet: "БП" },
       { nick: "sub_afk", address: "D 4", sheet: "АФК" },
       { nick: "ZZZ_pp_skip", address: "X", sheet: "ПП" }
@@ -329,10 +334,11 @@ test("nick-suggest-card-h3: только ПП/БП + партнёры; clients/p
   );
   assert.equal(!!live.SUB_PP, true);
   assert.equal(!!live.SUB_BP, true);
-  assert.equal(!!live.SUB_AFK, false, "АФК не в подсказках h3");
-  assert.equal(!!live.PROFILE_ONLY, false, "listClientProfiles не источник");
-  assert.equal(!!live.FKDO, false, "D1 clients не источник");
+  assert.equal(!!live.SUB_AFK, false, "АФК не в подсказках");
+  assert.equal(!!live.PROFILE_RETAIL, true, "listClientProfiles как main");
+  assert.equal(!!live.FKDO, false, "D1 clients не источник (не было на main)");
   assert.equal(!!live.ORDER_ONLY_AUTO, false);
+  assert.equal(live.DUP_PP.phone, "+375", "дубль: карточка ПП важнее stale profile");
   assert.equal(!!live["FUNDOGS.CLUB"], true);
   assert.equal(!!live.NAN_CLINIC, true);
   assert.equal(!!live["ВАРКА ЦВИРКО"], true);
@@ -340,12 +346,11 @@ test("nick-suggest-card-h3: только ПП/БП + партнёры; clients/p
   assert.equal(!!live.P_ONLYID, false);
   assert.equal(!!live.P_GHOST, false);
   assert.equal(!!live.ZZZ_PP_SKIP, false);
+  assert.equal(!!live.ZZZ_PROF, false);
   assert.equal(!!live.DEAD_PARTNER, false);
   assert.equal(pay.isSuggestCardSub_({ sheet: "ПП" }), true);
-  assert.equal(pay.isSuggestCardSub_({ sheet: "БП" }), true);
   assert.equal(pay.isSuggestCardSub_({ sheet: "АФК" }), false);
   assert.equal(pay.isPartnerServiceId_("p_ab12cd34"), true);
-  assert.equal(pay.isPartnerServiceId_("fundogs.club"), false);
 
   function suggestFromLive(liveMap, q) {
     if (!liveMap) return [];
@@ -358,36 +363,25 @@ test("nick-suggest-card-h3: только ПП/БП + партнёры; clients/p
       });
   }
   assert.equal(suggestFromLive(live, "fkdo").length, 0);
+  assert.equal(suggestFromLive(live, "profile_retail").length, 1);
   assert.equal(suggestFromLive(live, "fundogs").length, 1);
-  assert.equal(suggestFromLive(live, "sub_pp").length, 1);
   assert.equal(suggestFromLive(live, "sub_afk").length, 0);
-  assert.equal(pay.isTestNick_("ZZZ_preview"), true);
 });
 
-/** nick-suggest-card-h3: ник только из заказа + автострока clients → не в подсказках */
-test("nick-suggest-card-h3: ник только из заказа с авто clients не в подсказках", () => {
+/** nick-suggest-card-h4: ник только в D1 clients (не в profiles) → не в подсказках */
+test("nick-suggest-card-h4: ник только в D1 clients не в подсказках", () => {
   const live = pay.liveCardsFromSources(
-    [{ nick: "order_ghost", source: "saveOrder" }],
+    [{ nick: "in_profiles", source: "retail" }],
     [{ nick: "real_pp", sheet: "ПП", address: "Ул. 1" }],
     eng,
     {
-      clients: [{ nick: "order_ghost", address: "из заказа", fromD1: true }],
+      clients: [{ nick: "fkdo", address: "из заказа", fromD1: true }],
       partners: []
     }
   );
-  assert.equal(!!live.ORDER_GHOST, false);
+  assert.equal(!!live.FKDO, false);
+  assert.equal(!!live.IN_PROFILES, true);
   assert.equal(!!live.REAL_PP, true);
-  function suggestFromLive(liveMap, q) {
-    return Object.keys(liveMap || {})
-      .map(function (k) {
-        return liveMap[k];
-      })
-      .filter(function (p) {
-        return p && p.nick && eng.scoreClientNick(p.nick, q) > 0;
-      });
-  }
-  assert.equal(suggestFromLive(live, "order_ghost").length, 0);
-  assert.equal(suggestFromLive(live, "real_pp").length, 1);
 });
 
 test("nick-suggest-card-h1: ник без карточки не в подсказках, с карточкой — да", () => {

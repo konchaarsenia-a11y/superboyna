@@ -40,7 +40,7 @@
   var folds = { more: false, details: false, checklist: false };
   var picker = blankPicker();
   var suggest = [];
-  var liveCards = null; // nick-suggest-card-h3: только ПП/БП + партнёры по имени
+  var liveCards = null; // nick-suggest-card-h4: ПП/БП + партнёры + profiles как main (розница)
   var suggestLockedNick = ""; // nick-suggest-card-h2: после выбора подсказки — закрыть список
   var addrSuggest = [];
   var addrSeq = 0;
@@ -228,21 +228,23 @@
 
   function syncProfiles() {
     var opts = { timeoutMs: 20000, cacheTtlMs: 120000 };
-    // nick-suggest-card-h3: только listSubscriptions (ПП/БП) + listPartners по имени.
-    // Таблицу clients и profiles целиком не тянем — там автостроки из заказов и мусор.
+    // nick-suggest-card-h4: ПП/БП + партнёры (h3) + listClientProfiles как main («розниц оставь»).
+    // D1 clients не тянем — до #779 на main их не было.
     Promise.all([
+      api().apiGet({ action: "listClientProfiles" }, opts),
       api().apiGet({ action: "listSubscriptions" }, opts),
       api().apiGet({ action: "listPartners", all: "1" }, opts)
     ]).then(function (both) {
+      var profiles = (both[0] && both[0].status === "success" && both[0].clients) || [];
       var subs = [];
-      if (both[0] && both[0].status === "success") {
-        subs = both[0].subscriptions || both[0].items || both[0].list || [];
+      if (both[1] && both[1].status === "success") {
+        subs = both[1].subscriptions || both[1].items || both[1].list || [];
       }
       var partners = [];
-      if (both[1] && both[1].status === "success") {
-        partners = both[1].partners || both[1].items || both[1].list || [];
+      if (both[2] && both[2].status === "success") {
+        partners = both[2].partners || both[2].items || both[2].list || [];
       }
-      liveCards = pay().liveCardsFromSources([], subs, eng(), { partners: partners });
+      liveCards = pay().liveCardsFromSources(profiles, subs, eng(), { partners: partners });
       var asList = Object.keys(liveCards).map(function (k) { return liveCards[k]; });
       var mem = pay().mergeClientProfiles(loadMemory(), asList, eng());
       try { localStorage.setItem(MEM_KEY, JSON.stringify(mem)); } catch (e) {}

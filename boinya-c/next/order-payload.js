@@ -459,8 +459,8 @@
   }
 
   /**
-   * nick-suggest-card-h3: подписка — настоящая карточка ПП или БП.
-   * АФК / розница / прочее — не источник подсказок.
+   * nick-suggest-card-h3/h4: подписка — настоящая карточка ПП или БП.
+   * АФК не источник подсказок.
    */
   function isSuggestCardSub_(s) {
     if (!s) return false;
@@ -470,22 +470,20 @@
   }
 
   /**
-   * nick-suggest-card-h3: только реальные карточки мини-аппа =
-   * ПП + БП из listSubscriptions + активные партнёры по имени.
-   * Не берём: listClientProfiles, D1 clients целиком, АФК, мусор, ZZZ, p_*.
-   * Розница: отдельного хранилища карточек нет (см. TZ) — не угадываем.
-   * profiles / extra.clients игнорируются (совместимость сигнатуры).
-   * extra: { partners }
+   * nick-suggest-card-h4: ПП+БП (listSubscriptions) + партнёры по имени +
+   * розница как на main — listClientProfiles целиком (тот же источник/логика).
+   * Дубли схлопываются по nick. p_* / ZZZ не показываем. D1 clients не трогаем.
+   * extra: { partners } (extra.clients игнор — не main)
    */
   function liveCardsFromSources(profiles, subscriptions, eng, extra) {
     var out = Object.create(null);
     extra = extra || {};
-    void profiles; // nick-suggest-card-h3: profiles не источник
     function put(c) {
       if (!c) return;
       var nick = String(c.nick || c.name || c.client || c.label || "").trim();
       if (!nick) return;
       if (isTestNick_(nick)) return;
+      // nick-suggest-card-h4: p_* id по-прежнему скрыты
       if (isPartnerServiceId_(nick)) return;
       var key = nick.toUpperCase();
       var parts = cardAddrFields_(c, eng);
@@ -513,13 +511,11 @@
         updatedAt: Date.now()
       };
     }
-    (subscriptions || []).forEach(function (s) {
-      if (!isSuggestCardSub_(s)) return;
-      put(s);
-    });
+    // nick-suggest-card-h4: profiles (розница как main) → партнёры → ПП/БП поверх дублей
+    (profiles || []).forEach(put);
     (extra.partners || []).forEach(function (p) {
       if (!p || p.active === false) return;
-      // addr-from-card-h3: только имя точки, не p_xxxxxxxx
+      // nick-suggest-card-h4: только имя точки, не p_xxxxxxxx
       var name = String(p.name || p.nick || p.label || "").trim();
       if (!name || isPartnerServiceId_(name)) return;
       put({
@@ -528,6 +524,10 @@
         phone: p.phone || "",
         orderType: "partner"
       });
+    });
+    (subscriptions || []).forEach(function (s) {
+      if (!isSuggestCardSub_(s)) return;
+      put(s);
     });
     return out;
   }
