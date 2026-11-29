@@ -448,13 +448,24 @@
     return { street: street, entrance: entrance, doorCode: doorCode, floor: floor, flat: flat };
   }
 
-  /** nick-suggest-card-h1: живые карточки из профилей + подписок (D1 snaps). */
-  function liveCardsFromSources(profiles, subscriptions, eng) {
+  /** nick-suggest-card-h2: тестовые ZZZ_* не в подсказках. */
+  function isTestNick_(nick) {
+    return /^ZZZ[_\s-]/i.test(String(nick || "").trim());
+  }
+
+  /**
+   * nick-suggest-card-h2: живые карточки =
+   * профили + подписки + D1 clients + активные партнёры.
+   * extra: { clients, partners }
+   */
+  function liveCardsFromSources(profiles, subscriptions, eng, extra) {
     var out = Object.create(null);
+    extra = extra || {};
     function put(c) {
       if (!c) return;
       var nick = String(c.nick || c.name || c.client || c.label || "").trim();
       if (!nick) return;
+      if (isTestNick_(nick)) return;
       var key = nick.toUpperCase();
       var parts = cardAddrFields_(c, eng);
       var prev = out[key] || {};
@@ -483,6 +494,28 @@
     }
     (subscriptions || []).forEach(put);
     (profiles || []).forEach(put);
+    (extra.clients || []).forEach(put);
+    (extra.partners || []).forEach(function (p) {
+      if (!p || p.active === false) return;
+      var name = String(p.name || p.nick || p.label || "").trim();
+      var pid = String(p.id || "").trim();
+      if (name) {
+        put({
+          nick: name,
+          address: p.address || "",
+          phone: p.phone || "",
+          orderType: "partner"
+        });
+      }
+      if (pid && pid.toUpperCase() !== name.toUpperCase()) {
+        put({
+          nick: pid,
+          address: p.address || "",
+          phone: p.phone || "",
+          orderType: "partner"
+        });
+      }
+    });
     return out;
   }
 
@@ -853,6 +886,7 @@
     fillEmptyContact: fillEmptyContact,
     applyCardContact: applyCardContact,
     liveCardsFromSources: liveCardsFromSources,
+    isTestNick_: isTestNick_,
     cardAddrFields_: cardAddrFields_,
     scrubIgPasteDeliveries: scrubIgPasteDeliveries,
     filterIgItemsDeliveryNoise: filterIgItemsDeliveryNoise,

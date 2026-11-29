@@ -40,7 +40,8 @@
   var folds = { more: false, details: false, checklist: false };
   var picker = blankPicker();
   var suggest = [];
-  var liveCards = null; // nick-suggest-card-h1: только живые карточки D1
+  var liveCards = null; // nick-suggest-card-h2: живые карточки D1 (+ clients + партнёры)
+  var suggestLockedNick = ""; // nick-suggest-card-h2: после выбора подсказки — закрыть список
   var addrSuggest = [];
   var addrSeq = 0;
   var addrTimer = null;
@@ -227,17 +228,27 @@
 
   function syncProfiles() {
     var opts = { timeoutMs: 20000, cacheTtlMs: 120000 };
-    // nick-suggest-card-h1 + addr-from-card-h1: живые карточки = подписки + профили
+    // nick-suggest-card-h2: профили + подписки + D1 clients + активные партнёры
     Promise.all([
       api().apiGet({ action: "listClientProfiles" }, opts),
-      api().apiGet({ action: "listSubscriptions" }, opts)
+      api().apiGet({ action: "listSubscriptions" }, opts),
+      api().apiGet({ action: "listD1Clients" }, opts),
+      api().apiGet({ action: "listPartners", all: "1" }, opts)
     ]).then(function (both) {
       var profiles = (both[0] && both[0].status === "success" && both[0].clients) || [];
       var subs = [];
       if (both[1] && both[1].status === "success") {
         subs = both[1].subscriptions || both[1].items || both[1].list || [];
       }
-      liveCards = pay().liveCardsFromSources(profiles, subs, eng());
+      var d1Clients = (both[2] && both[2].status === "success" && both[2].clients) || [];
+      var partners = [];
+      if (both[3] && both[3].status === "success") {
+        partners = both[3].partners || both[3].items || both[3].list || [];
+      }
+      liveCards = pay().liveCardsFromSources(profiles, subs, eng(), {
+        clients: d1Clients,
+        partners: partners
+      });
       var asList = Object.keys(liveCards).map(function (k) { return liveCards[k]; });
       var mem = pay().mergeClientProfiles(loadMemory(), asList, eng());
       try { localStorage.setItem(MEM_KEY, JSON.stringify(mem)); } catch (e) {}
@@ -922,7 +933,13 @@
       patchLines();
     } else state[k] = node.value;
     if (k !== "pq" && k.indexOf("noteItem") !== 0) persistDraft();
-    if (k === "client") scheduleSuggest();
+    if (k === "client") {
+      // nick-suggest-card-h2: правка ника после выбора снова открывает подсказки
+      if (suggestLockedNick && String(node.value || "").trim().toUpperCase() !== suggestLockedNick) {
+        suggestLockedNick = "";
+      }
+      scheduleSuggest();
+    }
     if (k === "address") scheduleAddress();
     if (k === "address" && pay() && pay().absorbGluedAddress) {
       var beforeAddr = state.address;
@@ -939,8 +956,14 @@
 
   function scheduleSuggest() {
     var q = String(state.client || "").trim();
-    if (q.length < 1) { suggest = []; paintSuggest(); return; }
-    // nick-suggest-card-h1: без живой карточки в D1 — не предлагаем (устаревшие ники из mem)
+    if (q.length < 1) { suggest = []; suggestLockedNick = ""; paintSuggest(); return; }
+    // nick-suggest-card-h2: после выбора подсказки список закрыт, пока ник не меняли
+    if (suggestLockedNick && q.toUpperCase() === suggestLockedNick) {
+      suggest = [];
+      paintSuggest();
+      return;
+    }
+    // nick-suggest-card-h1/h2: без живой карточки в D1 — не предлагаем (устаревшие ники из mem)
     if (!liveCards) { suggest = []; paintSuggest(); return; }
     var rows = Object.keys(liveCards).map(function (k) { return liveCards[k]; }).filter(function (p) {
       return p && p.nick && eng().scoreClientNick(p.nick, q) > 0;
@@ -2567,7 +2590,7 @@
       var row = suggest[Number(node.getAttribute("data-i"))];
       if (!row) return true;
       state.client = row.nick;
-      // addr-from-card-h1 / nick-suggest-card-h1: данные живой карточки, не stale mem
+      // addr-from-card-h1 / nick-suggest-card-h2: данные живой карточки, не stale mem
       var card = (liveCards && liveCards[String(row.nick || "").toUpperCase()]) || row;
       if (pay() && pay().applyCardContact) pay().applyCardContact(state, card, eng());
       else {
@@ -2582,8 +2605,11 @@
         }
       }
       if (state.entrance || state.doorCode || state.floor || state.flat) folds.details = true;
+      // nick-suggest-card-h2: закрыть список после выбора
       suggest = [];
+      suggestLockedNick = String(state.client || "").toUpperCase();
       paint();
+      paintSuggest();
       refreshPp();
       pullPermanentNotes();
       return true;
