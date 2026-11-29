@@ -1845,6 +1845,24 @@ async function handleAction_(action, params, env, url, ctx, request) {
     } else if (actor.enforce) {
       params._unverified = "1";
     }
+    // partner-pii-read: профиль, свои заказы, справочник и предложения — только с проверенной
+    // подписью (initData HMAC, как у записи; админка Бойни с компьютера — tgLogin/desktop).
+    // telegramId и ник берём из подписи, не из параметра. Без подписи кэш partnerMe не читается.
+    // partnerCalcPrice (каталог/цены) остаётся публичным. VARKA_ADMIN_KEY эти action не покрывает.
+    if (/^(partnerGetMe|partnerListMyOrders|partnerListAdmin|partnerListSuggestions)$/i.test(a)) {
+      if (!actor.verified || !actor.user || !actor.user.id) {
+        return {
+          status: "error",
+          message: "auth_required",
+          action: a,
+          reason: (actor && actor.reason) || "no_init_data"
+        };
+      }
+      params.telegramId = String(actor.user.id);
+      const signedUser = actor.user.username ? String(actor.user.username) : "";
+      params.username = signedUser;
+      params.actorUsername = signedUser;
+    }
     // X-Varka-Admin-Key: owner для этих двух action. gasProxy_ прокинет _actorTid + _wk.
     if (varkaServiceAuth) stampVarkaAdminOwner_(params);
     // v71116013: хаб «кому заявки» = ключ partner_order (оверрайды людей); только проверенный owner
@@ -20508,6 +20526,10 @@ async function putPartnerAdminFromGas_(env, gasAdmin) {
 }
 
 async function cutoverPartnerGetMe_(params, env, ctx) {
+  // partner-pii-read: снимок partnerMe:<tid> не отдаём, пока handleAction_ не поставил _authVerified.
+  if (String((params && params._authVerified) || "") !== "1") {
+    return { status: "error", message: "auth_required", action: "partnerGetMe", reason: "no_init_data" };
+  }
   params = partnerHydrateIdentityFromInitData_(params || {});
   const snapKey = partnerMeSnapKey_(params);
 
