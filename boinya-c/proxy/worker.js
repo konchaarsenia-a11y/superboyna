@@ -2318,9 +2318,10 @@ async function handleActionInner_(action, params, env, url, ctx) {
       sheetsMode: sheetsModeLabel_(env),
       sheetsFinishOnly: isSheetsFinishOnly_(env),
       weekCloseSheets: "d1-then-finishFullWeek-fromD1Close",
-      // ceh-pack-h1 + t602u pack markers; preview may override tip via PREVIEW_MARKER.
+      // ceh-pack + move-nocut-note-h1 + t602u; preview tip via PREVIEW_MARKER.
       deployMarker: [
-        String((env && env.PREVIEW_MARKER) || "ceh-pack-h1"),
+        String((env && env.PREVIEW_MARKER) || "move-nocut-note-h1"),
+        "ceh-pack-h1",
         "ceh-move-nocut-h1",
         "ceh-cut-finish-h1",
         "courier-notgot-h1",
@@ -7169,13 +7170,21 @@ function moveCutSpec_(params) {
 }
 
 function applyCutPlanNote_(note, spec) {
+  spec = spec || {};
+  /* move-nocut-note-h1: без нарезки — признак только в meta.noCut (applyMoveCutMeta_).
+     В note/подинфо [НЕ РЕЗАТЬ] не дописываем: мешает примечаниям нарезчика.
+     Уже лежащий [НЕ РЕЗАТЬ] не снимаем (без отдельного «да» на чистку). */
+  if (spec.noCut) {
+    return String(note || "")
+      .replace(/\s*\[ДОРЕЗАТЬ:[^\]]*\]/gi, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+  }
   let t = String(note || "")
     .replace(/\s*\[НЕ\s*РЕЗАТЬ\]/gi, "")
     .replace(/\s*\[ДОРЕЗАТЬ:[^\]]*\]/gi, "")
     .replace(/\s{2,}/g, " ")
     .trim();
-  spec = spec || {};
-  if (spec.noCut) return (t ? t + " " : "") + "[НЕ РЕЗАТЬ]";
   if (spec.topUp && spec.cutItemLabels && spec.cutItemLabels.length) {
     return (t ? t + " " : "") + "[ДОРЕЗАТЬ:" + spec.cutItemLabels.join(";") + "]";
   }
@@ -9812,8 +9821,9 @@ async function lookupClient_(params, env) {
   const like = "%" + q.toLowerCase().replace(/%/g, "").replace(/_/g, "") + "%";
   let rows = [];
   try {
+    /* move-nocut-note-h1: note + meta для owner-forensics (проверка штампа [НЕ РЕЗАТЬ]) */
     const r = await env.DB.prepare(
-      "SELECT id, status, day_name, date_iso, client, match_key, address, phone, updated_at, length(basket_json) AS basketLen FROM orders WHERE match_key = ? OR match_key = ? OR lower(client) LIKE ? OR lower(client) LIKE ? ORDER BY updated_at DESC LIMIT 40"
+      "SELECT id, status, day_name, date_iso, client, match_key, address, phone, note, meta_json, updated_at, length(basket_json) AS basketLen FROM orders WHERE match_key = ? OR match_key = ? OR lower(client) LIKE ? OR lower(client) LIKE ? ORDER BY updated_at DESC LIMIT 40"
     )
       .bind(mk, String(q).toUpperCase().replace(/[._]/g, ""), like, "%" + String(q).toLowerCase() + "%")
       .all();
@@ -9827,6 +9837,12 @@ async function lookupClient_(params, env) {
     q: q,
     matchKey: mk,
     rows: rows.map(function (row) {
+      var meta = {};
+      try {
+        meta = row.meta_json ? JSON.parse(row.meta_json) : {};
+      } catch (eM) {
+        meta = {};
+      }
       return {
         id: row.id,
         status: row.status,
@@ -9836,13 +9852,15 @@ async function lookupClient_(params, env) {
         matchKey: row.match_key,
         address: String(row.address || "").slice(0, 80),
         phone: row.phone || "",
+        note: String(row.note || "").slice(0, 240),
+        noCut: !!meta.noCut,
         basketLen: Number(row.basketLen) || 0,
         updatedAt: row.updated_at || ""
       };
     }),
     cutover: true,
     d1Verified: true,
-    deployMarker: "2026-09-14 week-write-on-slot-h1"
+    deployMarker: "move-nocut-note-h1"
   };
 }
 
