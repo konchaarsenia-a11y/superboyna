@@ -448,9 +448,9 @@
     return { street: street, entrance: entrance, doorCode: doorCode, floor: floor, flat: flat };
   }
 
-  /** nick-suggest-card-h2: тестовые ZZZ_* не в подсказках. */
+  /** nick-suggest-card-h6: ZZZ_ в любом месте ника (регистр не важен) — не в подсказках. */
   function isTestNick_(nick) {
-    return /^ZZZ[_\s-]/i.test(String(nick || "").trim());
+    return /ZZZ_/i.test(String(nick || "").trim());
   }
 
   /** addr-from-card-h3: служебные id партнёров p_… не в подсказках — только имя. */

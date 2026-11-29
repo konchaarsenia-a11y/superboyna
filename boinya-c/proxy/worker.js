@@ -2358,6 +2358,7 @@ async function handleActionInner_(action, params, env, url, ctx) {
       // addr-from-card-h3 / nick-suggest-card-h5 tip + #775 markers; preview tip via PREVIEW_MARKER.
       deployMarker: [
         String((env && env.PREVIEW_MARKER) || "addr-from-card-h3"),
+        "nick-suggest-card-h6",
         "nick-suggest-card-h5",
         "nick-suggest-card-h4",
         "addr-from-card-h3",

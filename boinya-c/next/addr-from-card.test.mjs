@@ -85,6 +85,7 @@ test("markers in orders/payload/worker h1+h2+h3+h4+h5", () => {
   assert.match(ordersSrc, /addr-from-card-h1/);
   assert.match(ordersSrc, /addr-from-card-h3/);
   assert.match(ordersSrc, /nick-suggest-card-h5/);
+  assert.match(workerSrc, /nick-suggest-card-h6/);
   assert.match(ordersSrc, /nickPickGuard/);
   assert.match(ordersSrc, /mergeSuggestPool_/);
   assert.match(ordersSrc, /isStaleClientField_/);
@@ -420,6 +421,33 @@ test("nick-suggest-card-h5: локальная история дополняет
     });
   assert.equal(scored.length, 1);
   assert.equal(scored[0].nick, "fkdo");
+});
+
+/** nick-suggest-card-h6: ZZZ_ в середине ника — скрыть */
+test("nick-suggest-card-h6: ЕВГЕНИЯ ZZZ_BACK и ZZZ_ в любом месте скрыты", () => {
+  assert.equal(pay.isTestNick_("ЕВГЕНИЯ ZZZ_BACK"), true);
+  assert.equal(pay.isTestNick_("МАРИЯ ZZZ_REALMV"), true);
+  assert.equal(pay.isTestNick_("евгения zzz_back"), true);
+  assert.equal(pay.isTestNick_("ZZZ_preview"), true);
+  assert.equal(pay.isTestNick_("es_furman"), false);
+  assert.equal(pay.isTestNick_("fkdo"), false);
+
+  const live = pay.liveCardsFromSources(
+    [{ nick: "ЕВГЕНИЯ ZZZ_BACK", source: "retail" }],
+    [],
+    eng,
+    { partners: [] }
+  );
+  assert.equal(!!live["ЕВГЕНИЯ ZZZ_BACK"], false);
+  const pool = pay.mergeSuggestPool_(live, {
+    EVG: { nick: "ЕВГЕНИЯ ZZZ_BACK" },
+    MAR: { nick: "МАРИЯ ZZZ_REALMV" },
+    OK: { nick: "es_furman" }
+  });
+  assert.equal(!!pool.EVG, false);
+  assert.equal(!!pool["ЕВГЕНИЯ ZZZ_BACK"], false);
+  assert.equal(!!pool["МАРИЯ ZZZ_REALMV"], false);
+  assert.equal(!!pool.OK || !!pool.ES_FURMAN, true);
 });
 
 /** nick-suggest-card-h5: stale change от заменённого поля / во время pick не пишется */
