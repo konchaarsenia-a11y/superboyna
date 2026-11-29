@@ -124,6 +124,7 @@ vm.runInContext(
     extractLine_(workerSrc, "const AUTH_COST_ACTIONS_RE"),
     extractLine_(workerSrc, "const AUTH_ACTOR_AS_TID_RE"),
     extractFn_(workerSrc, "handleAction_"),
+    extractFn_(workerSrc, "stampVarkaAdminOwner_"),
     extractFn_(workerSrc, "authGetMyAccess_"),
     extractFn_(workerSrc, "listAccessMerged_"),
     extractFn_(workerSrc, "setAccessTabs_"),
@@ -314,13 +315,44 @@ async function run() {
   ok(r.rawCost === 5, "owner keeps rawCost");
 
   console.log("Worker: partner-owner config + legacy escape hatch");
-  await T.handleAction_("partnerGetMe", { telegramId: "1", username: "one_more_person_228" }, ENV);
-  ok(innerCalls[innerCalls.length - 1].p._unverified === "1", "unverified partner call marked _unverified (username spoof no longer owner)");
   ok(sb.PARTNER_CANON_OWNER_TIDS.indexOf("827494606") >= 0 && sb.PARTNER_CANON_OWNER_USERS.indexOf("one_more_person_228") >= 0, "partner owner defaults kept (827494606 / one_more_person_228)");
   const helperInit = signInitData({ id: 827494606, first_name: "H", username: "one_more_person_228" }, BOT_TOKEN, now);
+  const beforePii = innerCalls.length;
+  r = await T.handleAction_("partnerGetMe", { telegramId: "827494606", username: "one_more_person_228" }, ENV);
+  ok(r.status === "error" && r.message === "auth_required" && r.reason === "no_init_data", "partnerGetMe with only telegramId → auth_required");
+  ok(innerCalls.length === beforePii, "unsigned partnerGetMe does not reach the handler (partnerMe cache not read)");
+  r = await T.handleAction_("partnerGetMe", { initData: signInitData(owner, "999:other_bot", now), telegramId: "827494606" }, ENV);
+  ok(r.status === "error" && r.message === "auth_required" && innerCalls.length === beforePii, "partnerGetMe with a bad initData signature → auth_required");
+  r = await T.handleAction_("partnerListMyOrders", { telegramId: "827494606" }, ENV);
+  ok(r.message === "auth_required" && innerCalls.length === beforePii, "partnerListMyOrders without initData → auth_required");
+  r = await T.handleAction_("partnerListAdmin", { telegramId: "827494606", username: "one_more_person_228" }, ENV);
+  ok(r.message === "auth_required" && innerCalls.length === beforePii, "partnerListAdmin without initData → auth_required");
+  r = await T.handleAction_("partnerListSuggestions", { telegramId: OWNER }, ENV);
+  ok(r.message === "auth_required" && innerCalls.length === beforePii, "partnerListSuggestions without initData → auth_required");
+  r = await T.handleAction_("partnerCalcPrice", { basket: "[]" }, ENV);
+  ok(r.inner === true && r.action === "partnerCalcPrice", "partnerCalcPrice stays public without initData");
+  r = await T.handleAction_("partnerSavePoint", { telegramId: "827494606", username: "one_more_person_228", name: "x", networkId: "net" }, ENV);
+  ok(innerCalls[innerCalls.length - 1].a === "partnerSavePoint" && innerCalls[innerCalls.length - 1].p._unverified === "1", "writes still reach the handler and stay marked unverified");
+  r = await T.handleAction_("partnerVarkaBroadcast", { _varkaAdminAuth: "1" }, ENV);
+  ok(r.inner === true && innerCalls[innerCalls.length - 1].p._authVerified === "1" && innerCalls[innerCalls.length - 1].p.telegramId === "827494606", "VARKA_ADMIN_KEY still stamps the canon owner");
+  const noNick = signInitData({ id: 5555, first_name: "S" }, BOT_TOKEN, now);
+  r = await T.handleAction_("partnerGetMe", { initData: noNick, telegramId: "827494606", username: "one_more_person_228" }, ENV);
+  ok(r.inner === true && innerCalls[innerCalls.length - 1].p.telegramId === "5555" && innerCalls[innerCalls.length - 1].p.username === "", "signed initData wins: spoofed telegramId and username are dropped");
   await T.handleAction_("partnerListAdmin", { initData: helperInit, telegramId: "1" }, ENV);
   const hp = innerCalls[innerCalls.length - 1].p;
-  ok(hp.telegramId === "827494606" && hp._authVerified === "1", "verified partner helper identity forwarded");
+  ok(hp.telegramId === "827494606" && hp.username === "one_more_person_228" && hp._authVerified === "1", "verified partner helper identity forwarded");
+  r = await T.handleAction_("partnerListMyOrders", { initData: helperInit, telegramId: "1" }, ENV);
+  ok(r.inner === true && innerCalls[innerCalls.length - 1].p.telegramId === "827494606", "partnerListMyOrders uses the signed telegramId");
+  r = await T.handleAction_("partnerListAdmin", { tgLogin: signLoginWidget({ id: 827494606, first_name: "H", username: "one_more_person_228" }, BOT_TOKEN, now), telegramId: "1" }, ENV);
+  ok(r.inner === true && innerCalls[innerCalls.length - 1].p.telegramId === "827494606", "Boinya desktop tgLogin still opens partnerListAdmin");
+  r = await T.handleAction_("partnerListSuggestions", { initData: good, telegramId: "1" }, ENV);
+  ok(r.inner === true && innerCalls[innerCalls.length - 1].p.telegramId === OWNER, "owner initData still reaches partnerListSuggestions");
+  const meFn = extractFn_(workerSrc, "cutoverPartnerGetMe_");
+  const authAt = meFn.indexOf("_authVerified");
+  const snapAt = meFn.indexOf("partnerMeSnapKey_");
+  ok(authAt >= 0 && snapAt > authAt, "partnerMe cache is checked for _authVerified before the snap key");
+  r = await T.handleAction_("partnerGetMe", { telegramId: "827494606" }, Object.assign({}, ENV, { AUTH_ENFORCE: "0" }));
+  ok(r.message === "auth_required", "AUTH_ENFORCE=0 does not reopen partnerGetMe without a signature");
   T.authInvalidateRole_();
   r = await T.handleAction_("getStats", { telegramId: OWNER }, Object.assign({}, ENV, { AUTH_ENFORCE: "0" }));
   ok(r.inner === true, "AUTH_ENFORCE=0 → legacy (rollback hatch)");

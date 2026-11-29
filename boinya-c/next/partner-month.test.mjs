@@ -105,9 +105,12 @@ test("две точки Варки на одну дату не делят клю
     "function segmentFromOrderParams_(params) { params = params || {}; const ot = String(params.orderType || params.segment || '').toLowerCase(); if (ot === 'partner' || ot.indexOf('парт') === 0) return 'ПАРТНЁР'; return ''; }"
   ].join("\n");
   const api = new Function(src + "\nreturn { norm: normalizeMatchKey_, key: partnerOrderSaveKey_, sib: partnerSaveSibling_ };")();
-  assert.equal(api.norm("Varka Цвирко 100"), "VARKA");
-  assert.equal(api.norm("Varka Шевченко 1"), "VARKA");
+  assert.equal(api.norm("Varka Цвирко 100"), "ВАРКА ЦВИРКО 100");
+  assert.equal(api.norm("Varka Шевченко 1"), "ВАРКА ШЕВЧЕНКО 1");
+  assert.notEqual(api.norm("Varka Цвирко 100"), api.norm("Varka Захарова"));
+  assert.equal(api.norm("Varka Цвирко 100"), api.norm("ВАРКА ЦВИРКО 100"));
   assert.equal(api.norm("Варка Цвирко"), "ВАРКА ЦВИРКО");
+  assert.equal(api.norm("ЕВГЕНИЯ es_furman"), "ESFURMAN");
   const tsv = api.key("Varka Цвирко 100", { orderType: "partner", address: "Цвирко 100" });
   const shev = api.key("Varka Шевченко 1", { orderType: "partner", address: "Шевченко 1" });
   assert.equal(tsv, "ВАРКА ЦВИРКО 100");
@@ -197,4 +200,39 @@ test("точки Варки не сходятся в один VARKA на сбо�
   assert.equal(getClients.includes("uniqPeople_"), false);
   assert.match(worker, /opsPeopleSetsDiffer_\(opsPeopleKeySet_\(clients\)/);
   assert.match(worker, /partnerOpsKey_\(c\) \|\| normalizeMatchKey_/);
+});
+
+test("Varka Цвирко 100 не совпадает с Varka Захарова и совпадает с тем же названием", () => {
+  function grab(name) {
+    const start = worker.indexOf("function " + name + "(");
+    assert.ok(start >= 0, name);
+    let depth = 0;
+    let seen = false;
+    let i = start;
+    for (; i < worker.length; i++) {
+      const ch = worker[i];
+      if (ch === "{") { depth++; seen = true; }
+      else if (ch === "}") {
+        depth--;
+        if (seen && depth === 0) { i++; break; }
+      }
+    }
+    return worker.slice(start, i);
+  }
+  const src = ["networkPointFullKey_", "orderRowFitsPoint_", "normalizeMatchKey_", "nicksLooseMatch_", "orderRowLooseMatch_"].map(grab).join("\n");
+  const api = new Function(src + "\nreturn { norm: normalizeMatchKey_, loose: nicksLooseMatch_, row: orderRowLooseMatch_, fits: orderRowFitsPoint_ };")();
+  assert.equal(api.norm("Varka Цвирко 100"), "ВАРКА ЦВИРКО 100");
+  assert.equal(api.norm("ВАРКА ЦВИРКО 100"), "ВАРКА ЦВИРКО 100");
+  assert.equal(api.loose("Varka Цвирко 100", "ВАРКА ЦВИРКО 100"), true);
+  assert.equal(api.loose("Varka Цвирко 100", "Varka Захарова"), false);
+  assert.notEqual(api.norm("Varka Цвирко 100"), api.norm("Varka Захарова"));
+  assert.equal(api.norm("ЕВГЕНИЯ es_furman"), "ESFURMAN");
+  assert.equal(api.loose("ЕВГЕНИЯ es_furman", "es_furman"), true);
+  assert.equal(api.loose("Анна Иванова", "Анна Петрова"), false);
+  const other = { client: "Varka Захарова", match_key: "VARKA", address: "Захарова 5", phone: "+375291111111" };
+  const same = { client: "ВАРКА ЦВИРКО 100", match_key: "VARKA", address: "Цвирко 100", phone: "+375292222222" };
+  assert.equal(api.row(other, "VARKA", "Varka Цвирко 100"), false);
+  assert.equal(api.fits(other, "VARKA", "Varka Цвирко 100"), false);
+  assert.equal(api.row(same, "VARKA", "Varka Цвирко 100"), true);
+  assert.equal(api.fits({ client: "ЕВГЕНИЯ es_furman", match_key: "ESFURMAN" }, "es_furman", "ЕВГЕНИЯ es_furman"), true);
 });

@@ -63,7 +63,7 @@ test("courier-notgot-h1: openMissedParked + clear tombstone при park", () => 
   assert.match(prodUi, /Снят с дня · только в Переносах/);
   const park = worker.indexOf("async function parkMissedDeliveryD1_");
   assert.ok(park > 0);
-  const parkChunk = worker.slice(park, park + 6500);
+  const parkChunk = worker.slice(park, park + 8000);
   assert.match(parkChunk, /clearDeferredCancelTombstone_/);
   assert.match(parkChunk, /deployMarker: "(?:bot-msgs-h1\|)?courier-notgot-h1"/);
   const ens = worker.indexOf("async function ensureCourierDay_");
