@@ -2814,7 +2814,7 @@
     if (act === "cl-sv-save") { saveSurvey(); return true; }
     if (act === "cl-sv-st") { surveyStatus(Number(node.getAttribute("data-i")), node.getAttribute("data-st")); return true; }
     if (act === "cl-sv-choice") { surveyChoice(Number(node.getAttribute("data-i")), node.getAttribute("data-choice")); return true; }
-    if (act === "cl-sv-owner") { surveyOwner(Number(node.getAttribute("data-i"))); return true; }
+    /* bot-msgs-h1: cl-sv-owner / surveyOwner убраны — получатель = менеджер карточки */
     if (act === "cl-sv-del") { delSurveys(); return true; }
     if (act === "cl-pick-type") { pick.type = node.getAttribute("data-t"); paint(); return true; }
     if (act === "cl-pick-clear") { pick.anketa = ""; pick.result = null; pick.text = ""; paint(); return true; }
@@ -3413,13 +3413,36 @@
   }
 
   async function saveSurvey() {
+    /* bot-msgs-h1: получатель опросника = менеджер карточки БП (не cxSvOwner) */
     var nick = String((document.getElementById("cxSvNick") || {}).value || "").trim();
     if (!nick) { sh().toast("Укажи ник"); return; }
     var kind = "final";
     var due = String((document.getElementById("cxSvDue") || {}).value || ymdPlusDaysLocal_("", 4)).slice(0, 10);
-    var ownerId = (document.getElementById("cxSvOwner") || {}).value || "";
+    var ownerId = "";
     var ownerName = "";
-    people.forEach(function (p) { if (String(p.telegramId) === String(ownerId)) ownerName = p.name || ""; });
+    try {
+      var sub = await api().apiGet({
+        action: "getSubscription",
+        nick: nick,
+        segment: "БП",
+        sheet: "БП",
+        _: String(Date.now())
+      }, { timeoutMs: 20000, cacheTtlMs: 0 });
+      if (sub && sub.status === "success") {
+        ownerId = String(sub.ownerTelegramId || "").trim();
+        ownerName = String(sub.ownerName || "").trim();
+      }
+    } catch (eOwn) {}
+    if (!ownerId && card && String(card.nick || card.name || "").toLowerCase() === nick.toLowerCase()) {
+      ownerId = String(card.ownerTelegramId || "").trim();
+    }
+    if (!ownerId) {
+      sh().toast("Нет менеджера карточки БП — сначала назначь менеджера");
+      return;
+    }
+    if (!ownerName) {
+      people.forEach(function (p) { if (String(p.telegramId) === String(ownerId)) ownerName = p.name || ""; });
+    }
     var res = await api().apiGet({
       action: "saveSurvey",
       nick: nick,
@@ -3516,30 +3539,7 @@
     paint();
   }
 
-  async function surveyOwner(i) {
-    var it = surveyByIndex(i);
-    if (!it) return;
-    var ownEl = document.getElementById("svOwn" + i);
-    var ownerId = ownEl ? ownEl.value : "";
-    if (!ownerId) { sh().toast("Выбери ответственного"); return; }
-    var ownerName = "";
-    people.forEach(function (p) { if (String(p.telegramId) === String(ownerId)) ownerName = p.name || ""; });
-    var res = await api().apiGet({
-      action: "saveSurvey",
-      id: it.id || "",
-      nick: it.nick || "",
-      kind: it.kind || "final",
-      dueDate: String(it.dueDate || "").slice(0, 10),
-      stage: it.stage || "",
-      status: it.status || "planned",
-      templateId: it.templateId || "",
-      ownerTelegramId: ownerId,
-      ownerName: ownerName,
-      _: String(Date.now())
-    }, { timeoutMs: 45000, cacheTtlMs: 0 });
-    if (!res || res.status !== "success") { sh().toast((res && res.message) || "Не сохранилось"); return; }
-    sh().toast("Ответственный сохранён");
-  }
+  /* bot-msgs-h1: surveyOwner удалён — менеджер только с карточки */
 
   async function delSurveys() {
     var ids = Object.keys(picked).filter(function (k) { return picked[k]; });

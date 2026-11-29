@@ -1833,7 +1833,8 @@
       var opts = [{ label: "Себе", value: "self" }].concat(people.map(function (p) {
         return { label: p.name || p.telegramId, value: String(p.telegramId || "") };
       }));
-      var pick = await sh().choice({ title: "Ответственный", text: "Кто ведёт опросник?", options: opts });
+      /* bot-msgs-h1: вопрос = менеджер карточки */
+      var pick = await sh().choice({ title: "Менеджер карточки", text: "Кто менеджер карточки (опросник)?", options: opts });
       if (!pick) return null;
       if (pick === "self") return { telegramId: telegramId(), name: "" };
       var name = "";
