@@ -15135,9 +15135,7 @@ async function saveOrder_(params, env, asBooking) {
     meta = await clampPpOrderSlotToCard_(env, client, meta, segSave);
   } catch (eClampPp) {}
 
-  // orders-pack2 #19: смена ника = UPDATE той же строки (не soft-delete + insert).
-  // UI шлёт matchKey=старый; новый ключ — из client. PK составной: id может
-  // сохранить старый фрагмент ника; match_key/client обновляются.
+  // isEdit до rename/#19 — нужен addr-from-card-h2 (enrich только NEW)
   const isEditSave =
     toBool_(params.isEdit) || !!(oldDayParam || params.oldDate || params.editDate || editClient);
 
@@ -15203,6 +15201,9 @@ async function saveOrder_(params, env, asBooking) {
     }
   } catch (eAddrCard) {}
 
+  // orders-pack2 #19: смена ника = UPDATE той же строки (не soft-delete + insert).
+  // UI шлёт matchKey=старый; новый ключ — из client. PK составной: id может
+  // сохранить старый фрагмент ника; match_key/client обновляются.
   const renameEdit =
     !!(editClient && editClient.toLowerCase() !== client.toLowerCase() && isEditSave);
   if (renameEdit) {
