@@ -9821,8 +9821,9 @@ async function lookupClient_(params, env) {
   const like = "%" + q.toLowerCase().replace(/%/g, "").replace(/_/g, "") + "%";
   let rows = [];
   try {
+    /* move-nocut-note-h1: note + meta для owner-forensics (проверка штампа [НЕ РЕЗАТЬ]) */
     const r = await env.DB.prepare(
-      "SELECT id, status, day_name, date_iso, client, match_key, address, phone, updated_at, length(basket_json) AS basketLen FROM orders WHERE match_key = ? OR match_key = ? OR lower(client) LIKE ? OR lower(client) LIKE ? ORDER BY updated_at DESC LIMIT 40"
+      "SELECT id, status, day_name, date_iso, client, match_key, address, phone, note, meta_json, updated_at, length(basket_json) AS basketLen FROM orders WHERE match_key = ? OR match_key = ? OR lower(client) LIKE ? OR lower(client) LIKE ? ORDER BY updated_at DESC LIMIT 40"
     )
       .bind(mk, String(q).toUpperCase().replace(/[._]/g, ""), like, "%" + String(q).toLowerCase() + "%")
       .all();
@@ -9836,6 +9837,12 @@ async function lookupClient_(params, env) {
     q: q,
     matchKey: mk,
     rows: rows.map(function (row) {
+      var meta = {};
+      try {
+        meta = row.meta_json ? JSON.parse(row.meta_json) : {};
+      } catch (eM) {
+        meta = {};
+      }
       return {
         id: row.id,
         status: row.status,
@@ -9845,13 +9852,15 @@ async function lookupClient_(params, env) {
         matchKey: row.match_key,
         address: String(row.address || "").slice(0, 80),
         phone: row.phone || "",
+        note: String(row.note || "").slice(0, 240),
+        noCut: !!meta.noCut,
         basketLen: Number(row.basketLen) || 0,
         updatedAt: row.updated_at || ""
       };
     }),
     cutover: true,
     d1Verified: true,
-    deployMarker: "2026-09-14 week-write-on-slot-h1"
+    deployMarker: "move-nocut-note-h1"
   };
 }
 

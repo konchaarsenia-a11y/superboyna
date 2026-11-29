@@ -129,7 +129,9 @@ test("tg-dates-msg-h1: IG HTML-ссылки + текст клиенту без �
 });
 
 test("t602u deployMarker + VER 71125480", () => {
-  // после rebase с ceh-pack: tip может быть PREVIEW_MARKER|t602u-h1…
+  // после rebase: tip move-nocut-note-h1|ceh-pack-h1|…
+  assert.match(worker, /move-nocut-note-h1/);
+  assert.match(worker, /ceh-pack-h1/);
   assert.match(worker, /ceh-move-nocut-h1/);
   assert.match(worker, /courier-notgot-h1/);
   assert.match(worker, /moves-info-h1/);
