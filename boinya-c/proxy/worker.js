@@ -7723,7 +7723,7 @@ async function parkMissedDeliveryD1_(params, env, proxied) {
   const day = String(params.day || "").trim();
   const dateRaw = String(params.date || params.dateIso || "").trim();
   const dateIso = coerceDateIso_(dateRaw) || dateRaw;
-  // varka-full-name: «Varka Цвирко 100» не ищется как общий ключ VARKA.
+  // varka-full-name: ключ точки целиком, не VARKA.
   const mk = networkPointFullKey_(nick) || normalizeMatchKey_(params.matchKey || nick);
 
   let row = null;
@@ -7734,7 +7734,7 @@ async function parkMissedDeliveryD1_(params, env, proxied) {
   } catch (eRow) {
     row = null;
   }
-  // varka-full-name: адрес и телефон только если название точки совпало.
+  // varka-full-name: адрес только своей точки.
   if (row && !orderRowFitsPoint_(row, mk, nick)) row = null;
   const rowMeta = parseMeta_((row && row.meta_json) || "{}") || {};
   const address = String(params.address || (row && row.address) || "").trim();
