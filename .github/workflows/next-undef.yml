@@ -6,6 +6,7 @@ on:
       - "boinya-c/next/**"
       - "boinya-c/proxy/worker.js"
       - "boinya-c/proxy/partner-read-auth.test.mjs"
+      - "boinya-c/proxy/partner-admin-role.test.mjs"
       - "Code.gs"
       - "scripts/check-next-undef.mjs"
       - "scripts/check-worker-build.mjs"
@@ -18,6 +19,7 @@ on:
       - "boinya-c/next/**"
       - "boinya-c/proxy/worker.js"
       - "boinya-c/proxy/partner-read-auth.test.mjs"
+      - "boinya-c/proxy/partner-admin-role.test.mjs"
       - "Code.gs"
       - "scripts/check-next-undef.mjs"
       - "scripts/check-worker-build.mjs"
@@ -64,7 +66,7 @@ jobs:
       - name: Sheets only on finishFullWeek
         run: node --test boinya-c/proxy/sheets-finish-only.test.mjs
       - name: partner personal reads need a Telegram signature
-        run: node --test boinya-c/proxy/partner-read-auth.test.mjs
+        run: node --test boinya-c/proxy/partner-read-auth.test.mjs boinya-c/proxy/partner-admin-role.test.mjs
       - name: address parts stay separate
         run: node --test boinya-c/next/addr-parts.test.mjs boinya-c/next/order-parity.test.mjs
       - name: partner orders stay on the month

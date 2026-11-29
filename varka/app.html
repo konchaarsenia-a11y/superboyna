@@ -3564,19 +3564,18 @@
   }
 
   async function checkIsBoynaOwner_(u) {
-    // 1) как Бойня: partnerListAdmin пускает только owner (OWNER_TELEGRAM_IDS / роль owner)
+    // partner-admin-role: справочник только у owner all и сотрудника с вкладкой «Партнёры».
+    // Обычному партнёру сервер отвечает forbidden — это не ошибка экрана, кабинет идёт через partnerGetMe.
     try {
       var admin = await apiGet_({
         action: "partnerListAdmin",
         telegramId: u.telegramId,
         _: String(Date.now())
       });
-      if (admin && admin.status === "success" && admin.message !== "owner_only" && isCanonOwnerUser_(u, admin)) {
+      var denied = admin && (admin.status === "error" || admin.message === "forbidden" || admin.message === "owner_only");
+      if (!denied && admin && admin.status === "success" && isCanonOwnerUser_(u, admin)) {
         applyRemoteConfig_(admin);
         return { ok: true, name: u.name, admin: admin };
-      }
-      if (admin && admin.status === "error" && admin.message === "owner_only") {
-        // не владелец по этому API — ещё проверим getMyAccess
       }
     } catch (eAdm) {}
 
