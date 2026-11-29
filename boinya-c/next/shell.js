@@ -265,7 +265,7 @@
       var t = e.touches && e.touches[0];
       kbTouchY = t ? t.clientY : null;
       var node = e.target;
-      kbTouchOnField = !!(node && node.closest && node.closest("input, textarea, select, .b-field, .addr-suggest"));
+      kbTouchOnField = !!(node && node.closest && node.closest("input, textarea, select, .b-field, .addr-suggest, .nx-suggest"));
     }, { passive: true });
     document.addEventListener("touchmove", function (e) {
       if (!fieldFocused() || kbTouchY == null || kbTouchOnField) return;

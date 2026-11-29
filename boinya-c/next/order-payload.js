@@ -436,27 +436,170 @@
     };
   }
 
-  function mergeClientProfiles(mem, clients) {
-    var out = mem && typeof mem === "object" ? mem : {};
-    (clients || []).forEach(function (c) {
+  function cardAddrFields_(c, eng) {
+    c = c || {};
+    // addr-from-card-h1: сначала разбор строки адреса, поля карточки перекрывают
+    var fromLine = addressParts({ address: c.address || "" }, eng);
+    var street = String(c.addrStreet || c.street || "").trim() || fromLine.street || "";
+    var entrance = String(c.entrance || c.addrEntrance || "").trim() || fromLine.entrance || "";
+    var doorCode = String(c.doorCode || "").trim() || fromLine.doorCode || "";
+    var floor = String(c.floor || c.addrFloor || "").trim() || fromLine.floor || "";
+    var flat = String(c.flat || c.addrFlat || "").trim() || fromLine.flat || "";
+    return { street: street, entrance: entrance, doorCode: doorCode, floor: floor, flat: flat };
+  }
+
+  /** nick-suggest-card-h6: ZZZ_ в любом месте ника (регистр не важен) — не в подсказках. */
+  function isTestNick_(nick) {
+    return /ZZZ_/i.test(String(nick || "").trim());
+  }
+
+  /** addr-from-card-h3: служебные id партнёров p_… не в подсказках — только имя. */
+  function isPartnerServiceId_(nick) {
+    return /^p_[a-z0-9]+$/i.test(String(nick || "").trim());
+  }
+
+  /**
+   * nick-suggest-card-h3/h4: подписка — настоящая карточка ПП или БП.
+   * АФК не источник подсказок.
+   */
+  function isSuggestCardSub_(s) {
+    if (!s) return false;
+    var sheet = String(s.sheet || s.segment || "").trim().toUpperCase();
+    if (sheet === "ПП" || sheet === "PP" || sheet === "БП" || sheet === "BP") return true;
+    return false;
+  }
+
+  /**
+   * nick-suggest-card-h5: change/blur от заменённого input#client не писать в state.
+   * node не в документе или уже не текущий #client.
+   */
+  function isStaleClientField_(node) {
+    if (!node) return true;
+    if (typeof node.isConnected === "boolean" && !node.isConnected) return true;
+    if (typeof document !== "undefined" && document.getElementById) {
+      var live = document.getElementById("client");
+      if (live && live !== node) return true;
+    }
+    return false;
+  }
+
+  /**
+   * nick-suggest-card-h5: пул подсказок = живые карточки + локальная история (как main).
+   * liveCards важнее; ZZZ_ / p_* не берём.
+   */
+  function mergeSuggestPool_(liveCards, localMem) {
+    var out = Object.create(null);
+    function put(c, fromLive) {
       if (!c) return;
-      var nick = String(c.nick || "").trim();
+      var nick = String(c.nick || c.name || c.client || c.label || "").trim();
       if (!nick) return;
+      if (isTestNick_(nick)) return;
+      if (isPartnerServiceId_(nick)) return;
       var key = nick.toUpperCase();
+      if (out[key] && !fromLive) return;
+      out[key] = c;
+    }
+    Object.keys(liveCards || {}).forEach(function (k) {
+      put(liveCards[k], true);
+    });
+    Object.keys(localMem || {}).forEach(function (k) {
+      put(localMem[k], false);
+    });
+    return out;
+  }
+
+  /**
+   * nick-suggest-card-h4: ПП+БП (listSubscriptions) + партнёры по имени +
+   * розница как на main — listClientProfiles целиком (тот же источник/логика).
+   * Дубли схлопываются по nick. p_* / ZZZ не показываем. D1 clients не трогаем.
+   * extra: { partners } (extra.clients игнор — не main)
+   */
+  function liveCardsFromSources(profiles, subscriptions, eng, extra) {
+    var out = Object.create(null);
+    extra = extra || {};
+    function put(c) {
+      if (!c) return;
+      var nick = String(c.nick || c.name || c.client || c.label || "").trim();
+      if (!nick) return;
+      if (isTestNick_(nick)) return;
+      // nick-suggest-card-h4: p_* id по-прежнему скрыты
+      if (isPartnerServiceId_(nick)) return;
+      var key = nick.toUpperCase();
+      var parts = cardAddrFields_(c, eng);
       var prev = out[key] || {};
       var bask = c.basket;
       if (typeof bask === "string") {
         try { bask = JSON.parse(bask || "[]"); } catch (e) { bask = []; }
       }
       if (!Array.isArray(bask)) bask = [];
+      // addr-from-card-h1: поля карточки важнее старого mem/prev
       out[key] = {
         nick: nick,
-        address: c.address || prev.address || "",
+        address: parts.street || c.address || prev.address || "",
+        entrance: parts.entrance || prev.entrance || "",
+        doorCode: parts.doorCode || c.doorCode || prev.doorCode || "",
+        floor: parts.floor || prev.floor || "",
+        flat: parts.flat || prev.flat || "",
+        phone: c.phone || prev.phone || "",
+        note: c.note || c.wishes || prev.note || "",
+        dogNames: c.dogNames || prev.dogNames || null,
+        basket: bask.length ? bask : (prev.basket || []),
+        orderType: c.source || c.orderType || c.sheet || c.segment || prev.orderType || "",
+        ppPartner: c.ppPartner || prev.ppPartner || "",
+        fromCard: true,
+        updatedAt: Date.now()
+      };
+    }
+    // nick-suggest-card-h4: profiles (розница как main) → партнёры → ПП/БП поверх дублей
+    (profiles || []).forEach(put);
+    (extra.partners || []).forEach(function (p) {
+      if (!p || p.active === false) return;
+      // nick-suggest-card-h4: только имя точки, не p_xxxxxxxx
+      var name = String(p.name || p.nick || p.label || "").trim();
+      if (!name || isPartnerServiceId_(name)) return;
+      put({
+        nick: name,
+        address: p.address || "",
+        phone: p.phone || "",
+        orderType: "partner"
+      });
+    });
+    (subscriptions || []).forEach(function (s) {
+      if (!isSuggestCardSub_(s)) return;
+      put(s);
+    });
+    return out;
+  }
+
+  function mergeClientProfiles(mem, clients, eng) {
+    var out = mem && typeof mem === "object" ? mem : {};
+    (clients || []).forEach(function (c) {
+      if (!c) return;
+      var nick = String(c.nick || c.name || c.client || "").trim();
+      if (!nick) return;
+      var key = nick.toUpperCase();
+      var prev = out[key] || {};
+      var parts = cardAddrFields_(c, eng);
+      var bask = c.basket;
+      if (typeof bask === "string") {
+        try { bask = JSON.parse(bask || "[]"); } catch (e) { bask = []; }
+      }
+      if (!Array.isArray(bask)) bask = [];
+      // addr-from-card-h1: карточка перекрывает stale mem; mem только для пустых полей карточки
+      out[key] = {
+        nick: nick,
+        address: parts.street || c.address || prev.address || "",
+        entrance: parts.entrance || prev.entrance || "",
+        doorCode: parts.doorCode || c.doorCode || prev.doorCode || "",
+        floor: parts.floor || prev.floor || "",
+        flat: parts.flat || prev.flat || "",
         phone: c.phone || prev.phone || "",
         note: c.note || prev.note || "",
+        dogNames: c.dogNames || prev.dogNames || null,
         basket: bask.length ? bask : (prev.basket || []),
-        orderType: c.source || c.orderType || prev.orderType || "",
+        orderType: c.source || c.orderType || c.sheet || prev.orderType || "",
         ppPartner: c.ppPartner || prev.ppPartner || "",
+        fromCard: true,
         updatedAt: Date.now()
       };
     });
@@ -625,37 +768,48 @@
     return state.address !== raw;
   }
 
+  /**
+   * addr-from-card-h1: пустые поля формы добираем из карточки поштучно
+   * (раньше «все пустые» — залипшая кв. из mem блокировала подъезд/этаж).
+   */
   function fillEmptyContact(state, card, eng) {
     state = state || {};
     card = card || {};
     var changed = false;
-    var addr = String(card.address || "").trim();
-    var emptyAddr = !String(state.address || "").trim() &&
-      !String(state.entrance || "").trim() &&
-      !String(state.floor || "").trim() &&
-      !String(state.flat || "").trim() &&
-      !String(state.doorCode || "").trim();
-    if (addr && emptyAddr) {
-      state.address = addr;
+    var parts = cardAddrFields_({
+      address: card.address || "",
+      entrance: card.entrance || card.addrEntrance || "",
+      doorCode: card.doorCode || "",
+      floor: card.floor || card.addrFloor || "",
+      flat: card.flat || card.addrFlat || ""
+    }, eng);
+    if (!String(state.address || "").trim() && (parts.street || card.address)) {
+      state.address = parts.street || String(card.address || "").trim();
       absorbGluedAddress(state, eng);
+      parts = cardAddrFields_({
+        address: state.address,
+        entrance: state.entrance || parts.entrance,
+        doorCode: state.doorCode || parts.doorCode,
+        floor: state.floor || parts.floor,
+        flat: state.flat || parts.flat
+      }, eng);
       changed = true;
-    } else if (
-      addr &&
-      String(state.address || "").trim() &&
-      !String(state.entrance || "").trim() &&
-      !String(state.floor || "").trim() &&
-      !String(state.flat || "").trim() &&
-      !String(state.doorCode || "").trim()
-    ) {
-      var cardParts = addressParts({ address: addr }, eng);
-      var mine = addressCompact_(state.address);
-      var theirs = addressCompact_(cardParts.street);
-      if (mine && theirs && (mine === theirs || theirs.indexOf(mine) === 0 || mine.indexOf(theirs) === 0)) {
-        if (cardParts.entrance) { state.entrance = cardParts.entrance; changed = true; }
-        if (cardParts.doorCode) { state.doorCode = cardParts.doorCode; changed = true; }
-        if (cardParts.floor) { state.floor = cardParts.floor; changed = true; }
-        if (cardParts.flat) { state.flat = cardParts.flat; changed = true; }
-      }
+    }
+    if (!String(state.entrance || "").trim() && parts.entrance) {
+      state.entrance = parts.entrance;
+      changed = true;
+    }
+    if (!String(state.doorCode || "").trim() && parts.doorCode) {
+      state.doorCode = parts.doorCode;
+      changed = true;
+    }
+    if (!String(state.floor || "").trim() && parts.floor) {
+      state.floor = parts.floor;
+      changed = true;
+    }
+    if (!String(state.flat || "").trim() && parts.flat) {
+      state.flat = parts.flat;
+      changed = true;
     }
     if (card.phone && !String(state.phone || "").trim()) {
       state.phone = String(card.phone).trim();
@@ -671,6 +825,30 @@
       changed = true;
     }
     return changed;
+  }
+
+  /** addr-from-card-h1: выбор подсказки / явная карточка — поля карточки побеждают. */
+  function applyCardContact(state, card, eng) {
+    state = state || {};
+    card = card || {};
+    var parts = cardAddrFields_(card, eng);
+    if (parts.street) state.address = parts.street;
+    else if (String(card.address || "").trim()) state.address = String(card.address).trim();
+    if (parts.entrance) state.entrance = parts.entrance;
+    if (parts.doorCode) state.doorCode = parts.doorCode;
+    else if (card.doorCode) state.doorCode = String(card.doorCode).trim();
+    if (parts.floor) state.floor = parts.floor;
+    if (parts.flat) state.flat = parts.flat;
+    if (card.phone) state.phone = String(card.phone).trim();
+    state.dogNames = state.dogNames || { 1: "", 2: "" };
+    if (card.dogNames) {
+      if (card.dogNames[1] || card.dogNames["1"]) state.dogNames[1] = card.dogNames[1] || card.dogNames["1"];
+      if (card.dogNames[2] || card.dogNames["2"]) state.dogNames[2] = card.dogNames[2] || card.dogNames["2"];
+    }
+    if (card.dogName && !String(state.dogNames[1] || "").trim()) state.dogNames[1] = String(card.dogName).trim();
+    if (card.dogName2 && !String(state.dogNames[2] || "").trim()) state.dogNames[2] = String(card.dogName2).trim();
+    if (card.ppPartner) state.ppPartner = card.ppPartner;
+    return state;
   }
 
   function formHasData(state) {
@@ -758,6 +936,14 @@
     addressLossless: addressLossless,
     absorbGluedAddress: absorbGluedAddress,
     fillEmptyContact: fillEmptyContact,
+    applyCardContact: applyCardContact,
+    liveCardsFromSources: liveCardsFromSources,
+    mergeSuggestPool_: mergeSuggestPool_,
+    isStaleClientField_: isStaleClientField_,
+    isTestNick_: isTestNick_,
+    isPartnerServiceId_: isPartnerServiceId_,
+    isSuggestCardSub_: isSuggestCardSub_,
+    cardAddrFields_: cardAddrFields_,
     scrubIgPasteDeliveries: scrubIgPasteDeliveries,
     filterIgItemsDeliveryNoise: filterIgItemsDeliveryNoise,
     buildSaveBookingParams: buildSaveBookingParams,

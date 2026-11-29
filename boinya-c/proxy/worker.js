@@ -2355,9 +2355,19 @@ async function handleActionInner_(action, params, env, url, ctx) {
       sheetsMode: sheetsModeLabel_(env),
       sheetsFinishOnly: isSheetsFinishOnly_(env),
       weekCloseSheets: "d1-then-finishFullWeek-fromD1Close",
-      // asm-move-fresh-h1 / cut-read-race-h1 tip + prior pack markers; preview tip via PREVIEW_MARKER.
+      // addr-from-card-h3 / nick-suggest-card-h5 tip + #775 markers; preview tip via PREVIEW_MARKER.
       deployMarker: [
-        String((env && env.PREVIEW_MARKER) || "asm-move-fresh-h1"),
+        String((env && env.PREVIEW_MARKER) || "addr-from-card-h3"),
+        "nick-suggest-card-h6",
+        "nick-suggest-card-h5",
+        "nick-suggest-card-h4",
+        "addr-from-card-h3",
+        "nick-suggest-card-h3",
+        "addr-from-card-h2",
+        "nick-suggest-card-h2",
+        "addr-from-card-h1",
+        "nick-suggest-card-h1",
+        "asm-move-fresh-h1",
         "cut-read-race-h1",
         "assembler-keep-h1",
         "nocut-skip-cut-h1",
@@ -2371,7 +2381,12 @@ async function handleActionInner_(action, params, env, url, ctx) {
         "courier-req-h1",
         "settings-req-h1",
         "tg-dates-msg-h1"
-      ].filter(Boolean).join("|"),
+      ]
+        .filter(Boolean)
+        .filter(function (m, i, a) {
+          return a.indexOf(m) === i;
+        })
+        .join("|"),
       previewIsolated: String((env && env.PREVIEW_ISOLATED) || "") === "1",
       bpLifecycle: "done7d-archive/refuse14d+survey-choices"
     };
@@ -2609,6 +2624,9 @@ async function handleActionInner_(action, params, env, url, ctx) {
     if (hit) return hit;
     const base = await getSnapRaw_(env, "listTemplates");
     if (base) return base;
+  }
+  if (a === "listD1Clients") {
+    return listD1Clients_(env);
   }
   if (
     a === "listDeferred" ||
@@ -15122,11 +15140,75 @@ async function saveOrder_(params, env, asBooking) {
     meta = await clampPpOrderSlotToCard_(env, client, meta, segSave);
   } catch (eClampPp) {}
 
+  // isEdit до rename/#19 — нужен addr-from-card-h2 (enrich только NEW)
+  const isEditSave =
+    toBool_(params.isEdit) || !!(oldDayParam || params.oldDate || params.editDate || editClient);
+
+  // addr-from-card-h2: части с карточки — только НОВЫЙ заказ и только если улица совпадает
+  try {
+    if (!isEditSave) {
+      const needAddr =
+        !String(params.address || "").trim() ||
+        !String(meta.entrance || "").trim() ||
+        !String(meta.floor || "").trim() ||
+        !String(meta.flat || "").trim() ||
+        !String(meta.doorCode || "").trim();
+      if (needAddr) {
+        const card = await orderFormContact_(client, env);
+        if (card && card.cardMatch !== "ambiguous") {
+          const orderStreet =
+            parseAddress_(String(params.address || "").trim()).street ||
+            String(params.address || "").trim();
+          const cardStreet =
+            card.cardStreet ||
+            parseAddress_(String(card.cardAddress || "").trim()).street ||
+            "";
+          if (streetsMatchForCard_(orderStreet, cardStreet)) {
+            let filled = false;
+            if (!String(params.address || "").trim() && (cardStreet || card.cardAddress)) {
+              params.address = cardStreet || String(card.cardAddress || "").trim();
+              filled = true;
+            }
+            if (!String(meta.entrance || "").trim() && card.cardEntrance) {
+              meta.entrance = card.cardEntrance;
+              filled = true;
+            }
+            if (!String(meta.doorCode || "").trim() && card.cardDoorCode) {
+              meta.doorCode = card.cardDoorCode;
+              filled = true;
+            }
+            if (!String(meta.floor || "").trim() && card.cardFloor) {
+              meta.floor = card.cardFloor;
+              filled = true;
+            }
+            if (!String(meta.flat || "").trim() && card.cardFlat) {
+              meta.flat = card.cardFlat;
+              filled = true;
+            }
+            // полный адрес в заказ/clients — не «голая» улица без кв.
+            if (filled) {
+              const st =
+                parseAddress_(String(params.address || "").trim()).street ||
+                String(params.address || "").trim() ||
+                cardStreet;
+              if (st || meta.entrance || meta.floor || meta.flat) {
+                params.address = composeAddress_(
+                  st,
+                  meta.entrance || "",
+                  meta.floor || "",
+                  meta.flat || ""
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch (eAddrCard) {}
+
   // orders-pack2 #19: смена ника = UPDATE той же строки (не soft-delete + insert).
   // UI шлёт matchKey=старый; новый ключ — из client. PK составной: id может
   // сохранить старый фрагмент ника; match_key/client обновляются.
-  const isEditSave =
-    toBool_(params.isEdit) || !!(oldDayParam || params.oldDate || params.editDate || editClient);
   const renameEdit =
     !!(editClient && editClient.toLowerCase() !== client.toLowerCase() && isEditSave);
   if (renameEdit) {
@@ -23721,6 +23803,10 @@ async function handleCutover_(a, params, env, ctx) {
   if (a === "getClientPermanentNotes") {
     return getClientPermanentNotesD1_(params, env);
   }
+  // nick-suggest-card-h2: карточки из D1 clients (snap listClientProfiles устаревает)
+  if (a === "listD1Clients") {
+    return listD1Clients_(env);
+  }
   if (
     a === "suggestAddress" ||
     a === "lookupBpPartner" ||
@@ -30433,9 +30519,129 @@ function stampPpCoefIntoWishesD1_(wishes, coef) {
   return (base + (base ? " " : "") + tag).trim();
 }
 
+/** addr-from-card-h3: ключ улицы — без ул./пр./запятых/точек/регистра.
+ *  Без \\b: в JS word-boundary только ASCII, кириллица не режется.
+ */
+function streetKeyForCardMatch_(raw) {
+  return String(raw || "")
+    .toLowerCase()
+    .replace(/ё/g, "е")
+    .replace(/подъезд|домофон|этаж|эт\.|квартира|кв\./gi, " ")
+    .replace(/(^|[\s,·;/()])п\.(?=[\s,·;/()]|$)/gi, "$1")
+    .replace(
+      /(^|[\s,·;/()])(?:улица|ул|проспект|пр-кт|пркт|пр|переулок|пер|площадь|пл|бульвар|б-р|бул|шоссе|ш|набережная|наб|проезд|аллея|ал)\.?(?=[\s,·;/()]|$)/gi,
+      "$1"
+    )
+    .replace(/[·|,;/()№#]+/g, " ")
+    .replace(/\./g, " ")
+    .replace(/\s+/g, "")
+    .trim();
+}
+
+/** Пустая улица заказа → можно дописать; иначе только при совпадении. */
+function streetsMatchForCard_(orderStreet, cardStreet) {
+  const a = streetKeyForCardMatch_(orderStreet);
+  const b = streetKeyForCardMatch_(cardStreet);
+  if (!a || !b) return true;
+  return a === b;
+}
+
+/**
+ * addr-from-card-h3: полный адрес для clients.
+ * Та же улица — не затирать кв./подъезд пустыми.
+ * Другая улица — только то, что пришло с новым заказом (без частей старой).
+ */
+function mergeClientAddressFull_(existingLine, incomingLine, entrance, floor, flat, doorCode) {
+  const ex = parseAddress_(String(existingLine || "").trim());
+  const inc = parseAddress_(String(incomingLine || "").trim());
+  const streetIn =
+    inc.street ||
+    (!inc.entrance && !inc.floor && !inc.flat ? String(incomingLine || "").trim() : "");
+  const streetEx = ex.street || "";
+  const streetChanged =
+    !!(streetIn && streetEx && !streetsMatchForCard_(streetIn, streetEx));
+  const street = streetChanged
+    ? streetIn
+    : streetIn || streetEx || String(incomingLine || "").trim() || String(existingLine || "").trim();
+  let ent = String(entrance || "").trim() || inc.entrance || "";
+  let fl = String(floor || "").trim() || inc.floor || "";
+  let ft = String(flat || "").trim() || inc.flat || "";
+  if (!streetChanged) {
+    ent = ent || ex.entrance || "";
+    fl = fl || ex.floor || "";
+    ft = ft || ex.flat || "";
+  }
+  const line = composeAddress_(street, ent, fl, ft);
+  return line || String(incomingLine || "").trim() || (streetChanged ? "" : String(existingLine || "").trim());
+}
+
+/** addr-from-card-h1/h2: разобрать части адреса карточки (поля или строка). */
+function cardAddrPartsFromHit_(hit) {
+  const out = { street: "", entrance: "", doorCode: "", floor: "", flat: "", line: "" };
+  if (!hit) return out;
+  const door = String(hit.doorCode != null ? hit.doorCode : "").trim();
+  const entrance = String(hit.entrance || hit.addrEntrance || "").trim();
+  const floor = String(hit.floor || hit.addrFloor || "").trim();
+  const flat = String(hit.flat || hit.addrFlat || "").trim();
+  const streetField = String(hit.addrStreet || hit.street || "").trim();
+  const line = String(hit.address || "").trim();
+  const parsed = parseAddress_(line || "");
+  out.street = streetField || parsed.street || line;
+  out.entrance = entrance || parsed.entrance || "";
+  out.floor = floor || parsed.floor || "";
+  out.flat = flat || parsed.flat || "";
+  out.doorCode = door;
+  out.line = line || composeAddress_(out.street, out.entrance, out.floor, out.flat);
+  if (!out.street && out.line) out.street = parseAddress_(out.line).street || out.line;
+  return out;
+}
+
+/** nick-suggest-card-h2: живые карточки из D1 clients (не snap listClientProfiles). */
+async function listD1Clients_(env) {
+  if (!env || !env.DB) return { status: "success", clients: [], empty: true, fromD1: true };
+  try {
+    const q = await env.DB.prepare(
+      "SELECT nick, match_key, phone, address, note, dogs_json, updated_at FROM clients ORDER BY nick LIMIT 4000"
+    ).all();
+    const rows = (q && q.results) || [];
+    const clients = [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r) continue;
+      const nick = String(r.nick || "").trim();
+      if (!nick) continue;
+      if (/^ZZZ[_\s-]/i.test(nick)) continue;
+      clients.push({
+        nick: nick,
+        matchKey: String(r.match_key || ""),
+        phone: String(r.phone || ""),
+        address: String(r.address || ""),
+        note: String(r.note || ""),
+        dogs_json: String(r.dogs_json || "[]"),
+        fromD1: true,
+        updatedAt: String(r.updated_at || "")
+      });
+    }
+    return { status: "success", clients: clients, fromD1: true, count: clients.length };
+  } catch (eList) {
+    return {
+      status: "success",
+      clients: [],
+      fromD1: true,
+      empty: true,
+      message: String((eList && eList.message) || eList || "")
+    };
+  }
+}
+
 async function orderFormContact_(nick, env) {
   const out = {
     cardAddress: "",
+    cardStreet: "",
+    cardEntrance: "",
+    cardDoorCode: "",
+    cardFloor: "",
+    cardFlat: "",
     cardPhone: "",
     cardDogName: "",
     cardDogName2: "",
@@ -30476,7 +30682,14 @@ async function orderFormContact_(nick, env) {
     }
   }
   if (hit) {
-    out.cardAddress = String(hit.address || "").trim();
+    // addr-from-card-h1: части с карточки подписки, не только address-строка
+    const parts = cardAddrPartsFromHit_(hit);
+    out.cardAddress = parts.line || String(hit.address || "").trim();
+    out.cardStreet = parts.street || "";
+    out.cardEntrance = parts.entrance || "";
+    out.cardDoorCode = parts.doorCode || "";
+    out.cardFloor = parts.floor || "";
+    out.cardFlat = parts.flat || "";
     out.cardPhone = String(hit.phone || "").trim();
     const dogs = namesFromDogSource_(hit);
     out.cardDogName = dogs[1] || "";
@@ -30486,7 +30699,17 @@ async function orderFormContact_(nick, env) {
     out.cardNick = String(hit.nick || hit.label || "");
     out.cardMatch = how || "pp";
   }
-  if (env && env.DB && nickKey && (!out.cardAddress || !out.cardPhone || !out.cardDogName)) {
+  if (
+    env &&
+    env.DB &&
+    nickKey &&
+    (!out.cardAddress ||
+      !out.cardPhone ||
+      !out.cardDogName ||
+      !out.cardEntrance ||
+      !out.cardFloor ||
+      !out.cardFlat)
+  ) {
     try {
       const row = await env.DB.prepare(
         "SELECT nick, phone, address, dogs_json, note FROM clients WHERE match_key = ? LIMIT 1"
@@ -30494,7 +30717,13 @@ async function orderFormContact_(nick, env) {
         .bind(nickKey)
         .first();
       if (row) {
+        const parts = cardAddrPartsFromHit_({ address: row.address });
+        // addr-from-card-h1: clients D1 дополняет пустые поля карточки
         if (!out.cardAddress && row.address) out.cardAddress = String(row.address).trim();
+        if (!out.cardStreet && parts.street) out.cardStreet = parts.street;
+        if (!out.cardEntrance && parts.entrance) out.cardEntrance = parts.entrance;
+        if (!out.cardFloor && parts.floor) out.cardFloor = parts.floor;
+        if (!out.cardFlat && parts.flat) out.cardFlat = parts.flat;
         if (!out.cardPhone && row.phone) out.cardPhone = String(row.phone).trim();
         const dogs = namesFromDogSource_(row);
         try {
@@ -30524,6 +30753,11 @@ async function attachOrderFormContact_(res, nick, env) {
   try {
     const c = await orderFormContact_(nick, env);
     res.cardAddress = c.cardAddress || "";
+    res.cardStreet = c.cardStreet || "";
+    res.cardEntrance = c.cardEntrance || "";
+    res.cardDoorCode = c.cardDoorCode || "";
+    res.cardFloor = c.cardFloor || "";
+    res.cardFlat = c.cardFlat || "";
     res.cardPhone = c.cardPhone || "";
     res.cardDogName = c.cardDogName || "";
     res.cardDogName2 = c.cardDogName2 || "";
@@ -40235,6 +40469,43 @@ async function stageBAssignClient_(env, row, params) {
   var edit = params ? String(params.editClient || params.originalClient || "").trim() : "";
   var editMk = edit ? normalizeMatchKey_(edit) : "";
   var id = "";
+  // addr-from-card-h2: полный адрес в clients; не затирать кв./подъезд пустой улицей
+  var addrIn = String(row.address || "").trim();
+  var metaParts = {};
+  try {
+    metaParts = row.meta_json ? JSON.parse(row.meta_json) : {};
+  } catch (eMetaCl) {
+    metaParts = {};
+  }
+  function partFrom_(key) {
+    if (params && Object.prototype.hasOwnProperty.call(params, key)) {
+      return String(params[key] || "").trim();
+    }
+    return String(metaParts[key] || "").trim();
+  }
+  var existingAddr = "";
+  try {
+    var exRow = await env.DB.prepare("SELECT address FROM clients WHERE match_key = ? LIMIT 1")
+      .bind(mk)
+      .first();
+    if (!(exRow && exRow.address) && editMk) {
+      exRow = await env.DB.prepare("SELECT address FROM clients WHERE match_key = ? LIMIT 1")
+        .bind(editMk)
+        .first();
+    }
+    existingAddr = exRow && exRow.address ? String(exRow.address) : "";
+  } catch (eExAddr) {
+    existingAddr = "";
+  }
+  var addrOut = mergeClientAddressFull_(
+    existingAddr,
+    addrIn,
+    partFrom_("entrance"),
+    partFrom_("floor"),
+    partFrom_("flat"),
+    partFrom_("doorCode")
+  );
+  row = Object.assign({}, row, { address: addrOut || addrIn || existingAddr });
   // #19: rename → тот же clients.id. normalizeMatchKey_ снимает «_», а в D1
   // часто лежит ZZZ_PREVIEW — ищем aliases + order.client_id, не INSERT c_* дубля.
   if (edit && editMk && editMk !== mk) {
