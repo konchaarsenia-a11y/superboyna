@@ -2743,11 +2743,36 @@ function toBool_(v) {
   return s === "1" || s === "true" || s === "yes";
 }
 
+/** «Varka Цвирко 100» целиком, как partnerPointKey_. Голая «ВАРКА» без улицы — не точка. */
+function networkPointFullKey_(raw) {
+  // varka-full-name: сеть + улица не схлопывается в одно слово VARKA.
+  var key = String(raw || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase()
+    .replace(/Ё/g, "Е")
+    .replace(/\bVARKA\b/g, "ВАРКА");
+  if (key.indexOf("ВАРКА ") === 0) return key;
+  return "";
+}
+
+/** Запрос — конкретная точка, а строка — другая (или без улицы). */
+function orderRowFitsPoint_(row, matchKey, clientName) {
+  // varka-full-name: чужое название точки не подходит, даже если match_key обоих был VARKA.
+  var want = networkPointFullKey_(clientName) || networkPointFullKey_(matchKey);
+  if (!want) return true;
+  var have = networkPointFullKey_(row && (row.client || row.name)) || networkPointFullKey_(row && (row.match_key || row.matchKey));
+  return have === want;
+}
+
 function normalizeMatchKey_(raw) {
   var s = String(raw || "")
     .replace(/\s+/g, " ")
     .trim();
   if (!s) return "";
+  // varka-full-name: «Varka Цвирко 100» ≠ «Varka Захарова». Ник «Имя es_furman» по-прежнему handle.
+  var pointKey = s.toUpperCase().replace(/Ё/g, "Е").replace(/\bVARKA\b/g, "ВАРКА");
+  if (pointKey.indexOf("ВАРКА ") === 0) return pointKey;
   var at = s.match(/@([A-Za-z0-9._]{2,})/);
   var handle = "";
   if (at) {
@@ -6611,7 +6636,8 @@ function transferPayloadIsThin_(p) {
 
 async function findLatestOrderForTransfer_(env, nick, matchKey) {
   if (!env || !env.DB) return null;
-  const mk = normalizeMatchKey_(matchKey || nick);
+  // varka-full-name: ищем точку по полному названию, не по слову VARKA.
+  const mk = networkPointFullKey_(nick) || normalizeMatchKey_(matchKey || nick);
   const cl = String(nick || "").trim().toLowerCase();
   if (!mk && !cl) return null;
   try {
@@ -6620,6 +6646,8 @@ async function findLatestOrderForTransfer_(env, nick, matchKey) {
     )
       .bind(mk, String(nick || "").toUpperCase().replace(/[._]/g, ""), cl)
       .first();
+    // varka-full-name: свежая строка другой точки не источник адреса и телефона.
+    if (row && !orderRowFitsPoint_(row, matchKey, nick)) return null;
     if (row) return row;
   } catch (eQ) {}
   return null;
@@ -6628,6 +6656,8 @@ async function findLatestOrderForTransfer_(env, nick, matchKey) {
 function mergeTransferPayloadFromOrder_(payload, row) {
   const p = Object.assign({}, payload || {});
   if (!row) return p;
+  // varka-full-name: не переносить адрес и телефон со строки с другим названием точки.
+  if (!orderRowFitsPoint_(row, p.matchKey, p.client || p.clientNick || "")) return p;
   const meta = parseMeta_(row.meta_json) || {};
   if (!fieldHasSubstance_(p.address) && fieldHasSubstance_(row.address)) p.address = String(row.address);
   if (!fieldHasSubstance_(p.phone) && fieldHasSubstance_(row.phone)) p.phone = String(row.phone);
@@ -6781,7 +6811,8 @@ async function findTransferSnapItem_(env, id, clientHint) {
 /** Строка именно этой доставки (день/дата заявки). Чужие даты не берём. */
 async function findParkedSourceOrder_(env, matchKey, client, fromDay, fromIso) {
   if (!env || !env.DB) return null;
-  const mk = normalizeMatchKey_(matchKey || client);
+  // varka-full-name: источник «не получил» — эта точка, не соседняя с тем же словом VARKA.
+  const mk = networkPointFullKey_(client) || normalizeMatchKey_(matchKey || client);
   const cl = String(client || "").trim().toLowerCase();
   const day = String(fromDay || "").trim();
   const iso = coerceDateIso_(fromIso) || "";
@@ -6809,7 +6840,10 @@ async function findParkedSourceOrder_(env, matchKey, client, fromDay, fromIso) {
     }
     return null;
   }
-  return (await one("active", day, iso)) || (await one("deleted", day, iso)) || null;
+  const found = (await one("active", day, iso)) || (await one("deleted", day, iso)) || null;
+  // varka-full-name: источник переноса — только строка с тем же названием точки.
+  if (found && !orderRowFitsPoint_(found, matchKey, client)) return null;
+  return found;
 }
 
 function dateIsoVariants_(raw) {
@@ -7689,7 +7723,8 @@ async function parkMissedDeliveryD1_(params, env, proxied) {
   const day = String(params.day || "").trim();
   const dateRaw = String(params.date || params.dateIso || "").trim();
   const dateIso = coerceDateIso_(dateRaw) || dateRaw;
-  const mk = normalizeMatchKey_(params.matchKey || nick);
+  // varka-full-name: «Varka Цвирко 100» не ищется как общий ключ VARKA.
+  const mk = networkPointFullKey_(nick) || normalizeMatchKey_(params.matchKey || nick);
 
   let row = null;
   try {
@@ -7699,6 +7734,8 @@ async function parkMissedDeliveryD1_(params, env, proxied) {
   } catch (eRow) {
     row = null;
   }
+  // varka-full-name: адрес и телефон только если название точки совпало.
+  if (row && !orderRowFitsPoint_(row, mk, nick)) row = null;
   const rowMeta = parseMeta_((row && row.meta_json) || "{}") || {};
   const address = String(params.address || (row && row.address) || "").trim();
   const phone = String(params.phone || (row && row.phone) || "").trim();
@@ -8194,6 +8231,8 @@ function dayForDateFromCounts_(counts, dateIso) {
 
 function orderRowLooseMatch_(row, matchKey, clientName) {
   if (!row) return false;
+  // varka-full-name: «Varka Цвирко 100» не берёт строку «Varka Захарова».
+  if (!orderRowFitsPoint_(row, matchKey, clientName)) return false;
   return (
     nicksLooseMatch_(matchKey, row.match_key) ||
     nicksLooseMatch_(matchKey, row.client) ||
@@ -8214,6 +8253,8 @@ async function findOrderRow_(env, matchKey, day, dateIso, clientName) {
     )
       .bind(day, mk, mkLow, mkClient || mk, mkLow || clientLow, clientLow || mkLow)
       .first();
+    // varka-full-name: LIMIT 1 по старому ключу VARKA мог вернуть соседнюю точку.
+    if (row && !orderRowFitsPoint_(row, matchKey, clientName)) row = null;
     if (!row) {
       try {
         const all = await env.DB.prepare(
@@ -8238,6 +8279,8 @@ async function findOrderRow_(env, matchKey, day, dateIso, clientName) {
     )
       .bind(dateIso, mk, mkLow, mkClient || mk, mkLow || clientLow, clientLow || mkLow)
       .first();
+    // varka-full-name: та же проверка, если день не совпал и ищем по дате.
+    if (row && !orderRowFitsPoint_(row, matchKey, clientName)) row = null;
     if (!row) {
       try {
         const all = await env.DB.prepare(
@@ -26549,6 +26592,7 @@ async function cutoverAfterWrite_(a, params, env, writeRes) {
 }
 
 function nicksLooseMatch_(a, b) {
+  // varka-full-name: равенство полного ключа. Общее слово («Varka», «Анна») само по себе не совпадение.
   const na = normalizeMatchKey_(a);
   const nb = normalizeMatchKey_(b);
   return !!(na && nb && na === nb);
@@ -39883,6 +39927,9 @@ async function stageBAssignClient_(env, row, params) {
   if (!env || !env.DB || !row) return "";
   await ensureStageBSchema_(env);
   var mk = String(row.match_key || normalizeMatchKey_(row.client || "")).trim();
+  // varka-full-name: не переписывать карточку другой точки общим ключом VARKA.
+  var pointCard = networkPointFullKey_(row.client);
+  if (pointCard && networkPointFullKey_(mk) !== pointCard) mk = pointCard;
   if (!mk) return "";
   var now = new Date().toISOString();
   var edit = params ? String(params.editClient || params.originalClient || "").trim() : "";
