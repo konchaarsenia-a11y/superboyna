@@ -45,3 +45,24 @@ test("ЗП дня по канону и не в чистую прибыль", () 
   const ask = ui.slice(ui.indexOf("title: \"Кто сегодня режет?\""));
   assert.equal(ask.slice(0, 500).includes("·"), false);
 });
+
+test("ceh-pack-h1.12: нарезка без 3×N, сборка только 3×N", () => {
+  assert.equal(prod.cutOnlyWage_(300, 6), 10.5);
+  assert.equal(prod.assemblyOnlyWage_(2), 6);
+  assert.ok(/N\s*=\s*0/.test(ui));
+  assert.ok(ui.includes("Кто сегодня собирает?"));
+  assert.ok(worker.includes("assembly_day_wage"));
+  assert.ok(worker.includes("saveAssemblyAssembler_"));
+  assert.ok(!gs.includes("function handleStopCuttingSession"));
+});
+
+test("ceh-pack-h1.12b: ЗП сборщика по числу Собран, не deliveriesOfDay", () => {
+  assert.equal(prod.assemblyOnlyWage_(2), 6);
+  assert.equal(prod.assemblyOnlyWage_(1), 3);
+  assert.ok(worker.includes("ceh-pack-h1.12b"));
+  assert.ok(worker.includes("countAssembledOrders_"));
+  assert.ok(worker.includes("recountAssemblyWageForDay_"));
+  assert.ok(ui.includes("ceh-pack-h1.12b"));
+  assert.equal(/async function deliveriesOfDay_/.test(ui), false);
+  assert.equal(/action:\s*"saveAssemblyAssembler"[\s\S]{0,200}N:\s*String/.test(ui), false);
+});
