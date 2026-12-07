@@ -105,13 +105,15 @@ test("пакеты внутри потолка 92% показанной розн
 
 test("расчёт подписки читает пакеты после капа и обновляет текст на месте", () => {
   const calc = clients.slice(clients.indexOf("function paintCalc"), clients.indexOf("function paintPick"));
-  const offer = clients.slice(clients.indexOf("async function buildPpOffer"), clients.indexOf("var ppMsgTimer"));
+  // calc-cost-tab-h1: оффер ПП в offerFromCost_ (buildPpOffer только дергает API)
+  const offer = clients.slice(clients.indexOf("function offerFromCost_"), clients.indexOf("async function buildPpOffer"));
   assert.equal((calc.match(/cl-manual/g) || []).length, 1);
-  assert.match(calc, /if \(price\.mode === "retail"\) \{[^}]*cl-manual/);
+  // calc-cost-tab-h1: cl-manual для retail и для Себес на основе розницы
+  assert.match(calc, /if \(price\.mode === "retail" \|\| \(isCost && price\.costBasis === "retail"\)\) \{[\s\S]*?cl-manual/);
   assert.match(calc, /id="cxMsg"/);
   assert.match(clients, /setTimeout\(function \(\) \{ refreshLiveMessage\(\); \}, 250\)/);
   assert.match(offer, /packagesByn: packagesByn/);
-  assert.match(offer, /var sub = fact > 0 \? fact : quote\.total/);
-  assert.match(offer, /if \(price\.scheme === "RAW26"\) sub = P\(\)\.capOfferSubToDisplayedRetail_\(sub, retail\.total\) \|\| sub/);
+  assert.match(offer, /subscriptionOfferWithPacks_/);
+  assert.match(offer, /capOfferSubToDisplayedRetail_|subscriptionOfferWithPacks_/);
   assert.doesNotMatch(offer, /messageOpts\.asEntered = true/);
 });

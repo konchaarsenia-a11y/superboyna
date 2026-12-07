@@ -2545,6 +2545,131 @@ var ASM_CHEW_PER_BIG = 4;
     return { total: total, fact: _lastPpCostFact, hint: _hint };
   }
 
+  /**
+   * calc-cost-tab-h1: вкладка «Себес» — те же составляющие, что в ПП/рознице,
+   * но без наценки за позиции (без coef/M и без наценки фракций).
+   * Не трогает quotePp / applyLocalPpFact_ / розничный прайс.
+   * basis: "pp" | "retail"
+   */
+  function recoverBynRetailRates_(list) {
+    var RETAIL_RECOVER_100 = 3.90;
+    var RETAIL_RECOVER_PIECE = 0.90;
+    var sum = 0;
+    (list || []).forEach(function (it) {
+      var val = Number(it.val != null ? it.val : it.value) || 0;
+      if (val <= 0) return;
+      var cat = String(it.cat || "").toLowerCase();
+      var name = String(it.main || it.name || "");
+      var piece = cat === "chew" || cat === "chews" || cat === "powder";
+      try {
+        if (!piece && typeof unitForItem === "function" && unitForItem(cat || "other", name) === "шт") piece = true;
+      } catch (eU) {}
+      if (!piece && /шт/i.test(name)) piece = true;
+      if (cat === "crumb" || it.crumbKind || (Array.isArray(it.sources) && it.sources.length)) {
+        piece = false;
+      }
+      if (piece) sum += RETAIL_RECOVER_PIECE * val;
+      else sum += RETAIL_RECOVER_100 * (val / 100);
+    });
+    return Math.round(sum * 100) / 100;
+  }
+
+  function quoteCostTab_(opts) {
+    opts = opts || {};
+    var list = opts.list || [];
+    var basis = String(opts.basis || "pp").toLowerCase() === "retail" ? "retail" : "pp";
+    var raw = Math.round((Number(opts.costSum) || 0) * 100) / 100;
+    var n = monthDeliveriesN_(opts.deliveriesN);
+    var packs = opts.packagesByn;
+    if (packs == null && opts.packCounts) packs = packagesBynFromUCountsLocal_(opts.packCounts);
+    packs = Math.round((Number(packs) || 0) * 100) / 100;
+    var recover;
+    var delivery;
+    var road;
+    var assembly;
+    var cleanSlice;
+    if (basis === "retail") {
+      recover = recoverBynRetailRates_(list);
+      var paid = opts.retailDelivery === "paid" || opts.retailDelivery === "free"
+        ? opts.retailDelivery === "paid"
+        : null;
+      if (paid == null) {
+        try {
+          var rq = calcRetailBasketTotal(list, { deliveriesN: Math.max(1, n) });
+          paid = Number(rq && rq.delivery) > 0;
+        } catch (eR) { paid = false; }
+      }
+      delivery = paid ? Math.round(PP_RAW26_RETAIL_DELIVERY_PER * n * 100) / 100 : 0;
+      road = paid ? Math.round(STATS_DELIVERY_FUEL_PER * n * 100) / 100 : 0;
+      assembly = 0;
+      cleanSlice = 0;
+      packs = 0;
+    } else {
+      recover = recoverBynFromBasketLocal_(list);
+      delivery = Math.round(PP_RAW26_DELIVERY_PER * n * 100) / 100;
+      road = Math.round(STATS_DELIVERY_FUEL_PER * n * 100) / 100;
+      assembly = Math.round(3 * n * 100) / 100;
+      cleanSlice = Math.round(0.6 * n * 100) / 100;
+    }
+    var total = Math.round((raw + recover + delivery + packs) * 100) / 100;
+    return {
+      total: total,
+      basis: basis,
+      fact: {
+        scheme: "COST",
+        basis: basis,
+        rawCost: raw,
+        recoverByn: recover,
+        deliveryByn: delivery,
+        packagesByn: packs,
+        deliveriesN: n,
+        roadByn: road,
+        assemblyByn: assembly,
+        cleanSliceByn: cleanSlice,
+        factCost: total,
+        markup: 0,
+        fractionMarkup: 0
+      }
+    };
+  }
+
+  /** calc-cost-tab-h1: текст разбивки для вкладки Себес (без наценки/указанной). */
+  function composeCostTabMessage_(list, quote, note) {
+    quote = quote || {};
+    var fact = quote.fact || {};
+    var n = Number(fact.deliveriesN) || 1;
+    var raw = Number(fact.rawCost) || 0;
+    var recover = Number(fact.recoverByn) || 0;
+    var delivery = Number(fact.deliveryByn) || 0;
+    var packs = Number(fact.packagesByn) || 0;
+    var total = Number(quote.total) || 0;
+    var basisLabel = fact.basis === "retail" ? "розница" : "подписка";
+    // calc-cost-tab-h1: копейки в разбивке (не roundRub) — сверка с ручным счётом
+    var rub = function (x) { return money2_(x); };
+    var lines = [];
+    lines.push("Себес (основа: " + basisLabel + ")");
+    lines.push("");
+    lines.push("Сырьё (позиции): " + rub(raw) + " BYN");
+    lines.push("Recover: " + rub(recover) + " BYN");
+    if (fact.basis === "retail") {
+      lines.push("Доставка: " + rub(delivery) + " BYN");
+    } else {
+      lines.push("Бензин 4×" + n + ": " + rub(Number(fact.roadByn) || 4 * n) + " BYN");
+      lines.push("Сборщик 3×" + n + ": " + rub(Number(fact.assemblyByn) || 3 * n) + " BYN");
+      lines.push("В чистое 0.60×" + n + ": " + rub(Number(fact.cleanSliceByn) || 0.6 * n) + " BYN");
+      lines.push("Доставка всего: " + rub(delivery) + " BYN");
+      lines.push("Пакеты: " + rub(packs) + " BYN");
+    }
+    lines.push("");
+    lines.push("Итого себес: " + rub(total) + " BYN");
+    lines.push("(наценка за позиции не применяется)");
+    if (note) {
+      lines.push("");
+      lines.push(String(note));
+    }
+    return lines.join("\n");
+  }
+
   function offerMessage(opts) {
     useQuote(opts);
     var scheme = String(opts.scheme || _scheme || "").toUpperCase();
@@ -2601,6 +2726,9 @@ var ASM_CHEW_PER_BIG = 4;
     calcDressuraFractionMarkup: calcDressuraFractionMarkup,
     recalcPpCostSum: recalcPpCostSum,
     quotePp: quotePp,
+    quoteCostTab_: quoteCostTab_,
+    composeCostTabMessage_: composeCostTabMessage_,
+    recoverBynRetailRates_: recoverBynRetailRates_,
     offerMessage: offerMessage,
     pricePickParseBudget_: pricePickParseBudget_,
     pricePickParseBudgetSeg_: pricePickParseBudgetSeg_,
