@@ -1061,36 +1061,20 @@
     return html;
   }
 
-  function paintCalc() {
+  // calc-cost-tab-h1: UI вкладки Себес отдельно — paintCalc для ПП/розницы как на main
+  function paintCostCalc_() {
     if (!price.packsManual) syncAutoPacks_();
-    var isCost = price.mode === "cost"; // calc-cost-tab-h1
+    var basis = price.costBasis === "retail" ? "retail" : "pp";
     var html = '<button type="button" class="nx-link" data-act="price-back">← Назад</button>';
-    if (enroll && price.mode !== "retail" && !isCost) {
-      html += '<article class="b-card" id="enrollCard"><p class="b-lbl">Внести в ПП</p>' +
-        field("cxEnName", enroll.displayName, "Имя") +
-        field("cxEnNick", enroll.nick, "Ник") +
-        area("cxEnNote", enroll.note, "Примечание") +
-        field("cxEnAddr", enroll.address, "Адрес") +
-        field("cxEnPhone", enroll.phone, "Телефон") +
-        field("cxEnN", enroll.deliveriesN, "N", 'inputmode="numeric"') +
-        field("cxEnFact", enroll.fact, "Факт", 'inputmode="decimal"') +
-        '<button type="button" class="b-btn b-btn--sec" data-act="cl-enroll-cancel" style="margin-top:8px">Отмена</button>' +
-        "</article>";
-    }
-    // calc-cost-tab-h1: третья вкладка «Себес» рядом с Подписка/Розница
     html += '<p class="b-lbl">Режим</p><div class="b-seg">' +
-      '<button type="button" class="b-seg__item' + (price.mode === "pp" ? " b-seg__item--on" : "") + '" data-act="cl-mode" data-m="pp">Подписка</button>' +
-      '<button type="button" class="b-seg__item' + (price.mode === "retail" ? " b-seg__item--on" : "") + '" data-act="cl-mode" data-m="retail">Розница</button>' +
-      '<button type="button" class="b-seg__item' + (isCost ? " b-seg__item--on" : "") + '" data-act="cl-mode" data-m="cost">Себес</button></div>';
-    if (isCost) {
-      // calc-cost-tab-h1: внутри Себес — основа подписка/розница (разные recover/доставка)
-      var basis = price.costBasis === "retail" ? "retail" : "pp";
-      html += '<p class="b-lbl">Основа</p><div class="b-seg">' +
-        '<button type="button" class="b-seg__item' + (basis === "pp" ? " b-seg__item--on" : "") + '" data-act="cl-cost-basis" data-b="pp">Как подписка</button>' +
-        '<button type="button" class="b-seg__item' + (basis === "retail" ? " b-seg__item--on" : "") + '" data-act="cl-cost-basis" data-b="retail">Как розница</button></div>' +
-        '<p class="b-note">Без наценки за позиции: сырьё + recover + доставка' + (basis === "pp" ? " + пакеты" : "") + "</p>";
-    }
-    if (price.mode === "retail" || (isCost && price.costBasis === "retail")) {
+      '<button type="button" class="b-seg__item" data-act="cl-mode" data-m="pp">Подписка</button>' +
+      '<button type="button" class="b-seg__item" data-act="cl-mode" data-m="retail">Розница</button>' +
+      '<button type="button" class="b-seg__item b-seg__item--on" data-act="cl-mode" data-m="cost">Себес</button></div>';
+    html += '<p class="b-lbl">Основа</p><div class="b-seg">' +
+      '<button type="button" class="b-seg__item' + (basis === "pp" ? " b-seg__item--on" : "") + '" data-act="cl-cost-basis" data-b="pp">Как подписка</button>' +
+      '<button type="button" class="b-seg__item' + (basis === "retail" ? " b-seg__item--on" : "") + '" data-act="cl-cost-basis" data-b="retail">Как розница</button></div>' +
+      '<p class="b-note">Без наценки за позиции: сырьё + recover + доставка' + (basis === "pp" ? " + пакеты" : "") + "</p>";
+    if (basis === "retail") {
       var retailNow = retailCalcChoice_(eng(), allItems(), price.retailDelivery);
       html += '<p class="b-lbl">Доставка</p><div class="b-seg">' +
         '<button type="button" class="b-seg__item' + (retailNow.mode === "paid" ? " b-seg__item--on" : "") + '" data-act="cl-rdel" data-v="paid">Платная доставка</button>' +
@@ -1106,56 +1090,103 @@
         '<button type="button" class="b-seg__item' + (price.activeDog === 2 ? " b-seg__item--on" : "") + '" data-act="cl-dog" data-n="2">' + esc(price.dogNames[2] || "Собака 2") + "</button></div>";
     }
     html += field("cxDogName", price.dogNames[price.activeDog] || "", "Кличка");
-    // calc-cost-tab-h1: в Себес на основе ПП — N и пакеты; coef/наценка фракций скрыты
-    if (price.mode === "pp" || (isCost && price.costBasis !== "retail")) {
+    if (basis !== "retail") {
       html += '<p class="b-lbl">N доставок</p>' + field("cxDelN", price.deliveriesN, "2", 'inputmode="numeric"');
       html += '<p class="b-note" id="cxDelivLine">' + esc(delivLine(price.deliveriesN)) + "</p>";
-      if (Number(price.deliveriesN) >= 2 && !isCost) {
-        html += '<p class="b-lbl">Слот</p><div class="b-seg">' +
-          '<button type="button" class="b-seg__item' + (price.slot === 1 ? " b-seg__item--on" : "") + '" data-act="cl-pslot" data-n="1">1</button>' +
-          '<button type="button" class="b-seg__item' + (price.slot === 2 ? " b-seg__item--on" : "") + '" data-act="cl-pslot" data-n="2">2</button></div>';
-      }
-      if (!isCost) {
-        html += coefBlockHtml_(price.coef);
-        html += '<p class="b-lbl">Наценка фракций</p>' + fracHtml("cxF", price.fracs);
-      }
-      html += '<p class="b-lbl">Пакеты <span class="b-note" data-pack-byn>' + esc(rubShort_(packagesBynNow())) + (isCost ? " р" : " р в цене") + "</span></p>" + packsHtml("cxP", price.packs, [["small", "мал"], ["medium", "ср"], ["large", "бол"], ["legs", "ножк"]]);
+      html += '<p class="b-lbl">Пакеты <span class="b-note" data-pack-byn>' + esc(rubShort_(packagesBynNow())) + " р</span></p>" + packsHtml("cxP", price.packs, [["small", "мал"], ["medium", "ср"], ["large", "бол"], ["legs", "ножк"]]);
       html += '<button type="button" class="b-btn b-btn--sec" data-act="cl-repack" style="margin-top:8px">Пересчитать пакеты</button>';
-    }
-    if (!isCost) {
-      html += '<p class="b-lbl">Примечание для клиента</p>' + area("cxNote", price.note, "Примечание");
     }
     html += basketBlock();
     html += '<p class="b-lbl">Чеклист Instagram</p>' + area("cxIg", price.ig, "Вставь список из Direct");
     html += actions('<button type="button" class="b-btn b-btn--sec" data-act="cl-ig">В состав</button><button type="button" class="b-btn b-btn--sec" data-act="cl-ig-clear">Очистить</button>');
-    if (price.mode === "retail" || (isCost && price.costBasis === "retail")) {
+    if (basis === "retail") {
       html += '<button type="button" class="b-btn b-btn--sec" data-act="cl-manual" style="margin-top:8px">Ручной ввод</button>';
     }
     if (price.message) {
       html += '<article class="b-card" id="cxMsg" style="margin-top:12px;white-space:pre-wrap">' + esc(price.message) + "</article>";
-      if (!isCost) {
-        html += '<button type="button" class="b-btn b-btn--sec" id="cxMsgCopy" data-act="cl-copy" style="margin-top:8px">Копировать сообщение</button>';
-      }
     }
-    // calc-cost-tab-h1: во вкладке Себес нет записи/отложенного/сообщения клиенту
-    if (!isCost) {
-      var tailEnroll = price.mode === "retail"
-        ? '<button type="button" class="b-btn b-btn--sec" data-act="cl-order-open">Внести заказ</button>'
-        : '<button type="button" class="b-btn b-btn--sec" data-act="cl-enroll-open">Внести в ПП</button>';
-      if (price.mode !== "retail" && access && access.role === "owner") {
-        html += '<button type="button" class="b-btn b-btn--sec" data-act="cl-econ" style="margin-top:8px">Экономика</button>';
-      }
-      html += '<div id="cxCalcTail">' + actions(
-        '<button type="button" class="b-btn b-btn--sec" data-act="cl-defer">В отложенное</button>' +
-        tailEnroll
-      ) + "</div>";
-    } else {
-      html += '<div id="cxCalcTail" style="margin-top:8px">' +
-        '<button type="button" class="b-btn b-btn--main" data-act="cl-cost-refresh">Пересчитать себес</button></div>';
+    html += '<div id="cxCalcTail" style="margin-top:8px">' +
+      '<button type="button" class="b-btn b-btn--main" data-act="cl-cost-refresh">Пересчитать себес</button></div>';
+    sh().dock("");
+    sh().main(html);
+  }
+
+  function paintCalc() {
+    if (!price.packsManual) syncAutoPacks_();
+    // calc-cost-tab-h1: Себес — отдельный paint, ПП/розница ниже как на main
+    if (price.mode === "cost") {
+      paintCostCalc_();
+      return;
     }
-    if (isCost) {
-      sh().dock("");
-    } else if (enroll && price.mode !== "retail") {
+    var html = '<button type="button" class="nx-link" data-act="price-back">← Назад</button>';
+    if (enroll && price.mode !== "retail") {
+      html += '<article class="b-card" id="enrollCard"><p class="b-lbl">Внести в ПП</p>' +
+        field("cxEnName", enroll.displayName, "Имя") +
+        field("cxEnNick", enroll.nick, "Ник") +
+        area("cxEnNote", enroll.note, "Примечание") +
+        field("cxEnAddr", enroll.address, "Адрес") +
+        field("cxEnPhone", enroll.phone, "Телефон") +
+        field("cxEnN", enroll.deliveriesN, "N", 'inputmode="numeric"') +
+        field("cxEnFact", enroll.fact, "Факт", 'inputmode="decimal"') +
+        '<button type="button" class="b-btn b-btn--sec" data-act="cl-enroll-cancel" style="margin-top:8px">Отмена</button>' +
+        "</article>";
+    }
+    html += '<p class="b-lbl">Режим</p><div class="b-seg">' +
+      '<button type="button" class="b-seg__item' + (price.mode === "pp" ? " b-seg__item--on" : "") + '" data-act="cl-mode" data-m="pp">Подписка</button>' +
+      '<button type="button" class="b-seg__item' + (price.mode === "retail" ? " b-seg__item--on" : "") + '" data-act="cl-mode" data-m="retail">Розница</button>' +
+      // calc-cost-tab-h1: кнопка третьей вкладки (логика в paintCostCalc_)
+      '<button type="button" class="b-seg__item" data-act="cl-mode" data-m="cost">Себес</button></div>';
+    if (price.mode === "retail") {
+      var retailNow = retailCalcChoice_(eng(), allItems(), price.retailDelivery);
+      html += '<p class="b-lbl">Доставка</p><div class="b-seg">' +
+        '<button type="button" class="b-seg__item' + (retailNow.mode === "paid" ? " b-seg__item--on" : "") + '" data-act="cl-rdel" data-v="paid">Платная доставка</button>' +
+        '<button type="button" class="b-seg__item' + (retailNow.mode === "free" ? " b-seg__item--on" : "") + '" data-act="cl-rdel" data-v="free">Без доставки</button></div>' +
+        '<p class="b-note">' + esc(retailNow.note) + "</p>";
+    }
+    html += '<p class="b-lbl">Собаки</p><div class="b-seg">' +
+      '<button type="button" class="b-seg__item' + (price.dogCount === 1 ? " b-seg__item--on" : "") + '" data-act="cl-dogs" data-n="1">1</button>' +
+      '<button type="button" class="b-seg__item' + (price.dogCount === 2 ? " b-seg__item--on" : "") + '" data-act="cl-dogs" data-n="2">2</button></div>';
+    if (price.dogCount === 2) {
+      html += '<div class="b-seg" style="margin-top:8px">' +
+        '<button type="button" class="b-seg__item' + (price.activeDog === 1 ? " b-seg__item--on" : "") + '" data-act="cl-dog" data-n="1">' + esc(price.dogNames[1] || "Собака 1") + "</button>" +
+        '<button type="button" class="b-seg__item' + (price.activeDog === 2 ? " b-seg__item--on" : "") + '" data-act="cl-dog" data-n="2">' + esc(price.dogNames[2] || "Собака 2") + "</button></div>";
+    }
+    html += field("cxDogName", price.dogNames[price.activeDog] || "", "Кличка");
+    if (price.mode !== "retail") {
+      html += '<p class="b-lbl">N доставок</p>' + field("cxDelN", price.deliveriesN, "2", 'inputmode="numeric"');
+      html += '<p class="b-note" id="cxDelivLine">' + esc(delivLine(price.deliveriesN)) + "</p>";
+      if (Number(price.deliveriesN) >= 2) {
+        html += '<p class="b-lbl">Слот</p><div class="b-seg">' +
+          '<button type="button" class="b-seg__item' + (price.slot === 1 ? " b-seg__item--on" : "") + '" data-act="cl-pslot" data-n="1">1</button>' +
+          '<button type="button" class="b-seg__item' + (price.slot === 2 ? " b-seg__item--on" : "") + '" data-act="cl-pslot" data-n="2">2</button></div>';
+      }
+      html += coefBlockHtml_(price.coef);
+      html += '<p class="b-lbl">Наценка фракций</p>' + fracHtml("cxF", price.fracs);
+      html += '<p class="b-lbl">Пакеты <span class="b-note" data-pack-byn>' + esc(rubShort_(packagesBynNow())) + " р в цене</span></p>" + packsHtml("cxP", price.packs, [["small", "мал"], ["medium", "ср"], ["large", "бол"], ["legs", "ножк"]]);
+      html += '<button type="button" class="b-btn b-btn--sec" data-act="cl-repack" style="margin-top:8px">Пересчитать пакеты</button>';
+    }
+    html += '<p class="b-lbl">Примечание для клиента</p>' + area("cxNote", price.note, "Примечание");
+    html += basketBlock();
+    html += '<p class="b-lbl">Чеклист Instagram</p>' + area("cxIg", price.ig, "Вставь список из Direct");
+    html += actions('<button type="button" class="b-btn b-btn--sec" data-act="cl-ig">В состав</button><button type="button" class="b-btn b-btn--sec" data-act="cl-ig-clear">Очистить</button>');
+    if (price.mode === "retail") {
+      html += '<button type="button" class="b-btn b-btn--sec" data-act="cl-manual" style="margin-top:8px">Ручной ввод</button>';
+    }
+    if (price.message) {
+      html += '<article class="b-card" id="cxMsg" style="margin-top:12px;white-space:pre-wrap">' + esc(price.message) + "</article>";
+      html += '<button type="button" class="b-btn b-btn--sec" id="cxMsgCopy" data-act="cl-copy" style="margin-top:8px">Копировать сообщение</button>';
+    }
+    var tailEnroll = price.mode === "retail"
+      ? '<button type="button" class="b-btn b-btn--sec" data-act="cl-order-open">Внести заказ</button>'
+      : '<button type="button" class="b-btn b-btn--sec" data-act="cl-enroll-open">Внести в ПП</button>';
+    if (price.mode !== "retail" && access && access.role === "owner") {
+      html += '<button type="button" class="b-btn b-btn--sec" data-act="cl-econ" style="margin-top:8px">Экономика</button>';
+    }
+    html += '<div id="cxCalcTail">' + actions(
+      '<button type="button" class="b-btn b-btn--sec" data-act="cl-defer">В отложенное</button>' +
+      tailEnroll
+    ) + "</div>";
+    if (enroll && price.mode !== "retail") {
       sh().dock('<div class="nx-actions"><button type="button" class="b-btn b-btn--sec" data-act="cl-compose">Собрать сообщение</button>' +
         '<button type="button" class="b-btn b-btn--main" data-act="cl-enroll-go">Внести в лист ПП</button></div>');
     } else sh().dock('<button type="button" class="b-btn b-btn--main" data-act="cl-compose">Собрать сообщение</button>');

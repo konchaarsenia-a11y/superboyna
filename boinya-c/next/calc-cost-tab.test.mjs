@@ -145,20 +145,23 @@ test("calc-cost-tab-h1: текст разбивки без слов наценк
   assert.doesNotMatch(msg, /×2\.6/);
 });
 
-test("calc-cost-tab-h1: UI — вкладка Себес, основа, без записи/compose dock", () => {
+test("calc-cost-tab-h1: UI — вкладка Себес отдельным paintCostCalc_, ПП/розница в paintCalc", () => {
   assert.match(clients, /data-m="cost">Себес/);
+  assert.match(clients, /function paintCostCalc_/);
   assert.match(clients, /cl-cost-basis/);
   assert.match(clients, /costBasis/);
   assert.match(clients, /quoteCostTab_/);
   assert.match(clients, /composeCostTabMessage_/);
   assert.match(clients, /buildCostOffer/);
   assert.match(clients, /В Себес запись не нужна/);
+  const costUi = clients.slice(clients.indexOf("function paintCostCalc_"), clients.indexOf("function paintCalc"));
+  assert.match(costUi, /Основа/);
+  assert.match(costUi, /Пересчитать себес/);
+  assert.match(costUi, /cl-cost-refresh/);
+  assert.match(costUi, /sh\(\)\.dock\(""\)/);
+  assert.doesNotMatch(costUi, /Внести в ПП|Внести заказ|В отложенное|Собрать сообщение/);
+  // paintCalc для ПП/розницы: ранняя ветка cost + кнопка Себес, иначе как main
   const calc = clients.slice(clients.indexOf("function paintCalc"), clients.indexOf("function paintPick"));
-  assert.match(calc, /isCost/);
-  assert.match(calc, /Основа/);
-  assert.match(calc, /Пересчитать себес/);
-  // кнопки записи спрятаны при isCost
-  assert.match(calc, /if \(!isCost\)/);
-  assert.match(calc, /cl-cost-refresh/);
-  assert.match(calc, /sh\(\)\.dock\(""\)/);
+  assert.match(calc, /if \(price\.mode === "cost"\)/);
+  assert.match(calc, /if \(price\.mode === "retail"\) \{[^}]*cl-manual/);
 });
