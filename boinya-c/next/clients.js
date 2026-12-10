@@ -269,11 +269,6 @@
 
   function delivLine(raw) {
     var n = monthN(raw);
-    // calc-cost-tab-h1: во вкладке Себес доставка как в ПП (7.60×N), не розничные 9
-    if (price.mode === "cost") {
-      var per = (P() && P().PP_RAW26_DELIVERY_PER) || 7.6;
-      return "Доставка " + per + "×" + n + " = " + (Math.round(per * n * 100) / 100) + " р";
-    }
     return "Доставка 9×" + n + " = " + (9 * n) + " р";
   }
 
@@ -1059,7 +1054,7 @@
     return html;
   }
 
-  // calc-cost-tab-h1: UI вкладки Себес отдельно — всегда как ПП без наценки; без блока «Основа»
+  // calc-cost-tab-h1: Себес — без N; доставка всегда 9 (N=1); без блока «Основа»
   function paintCostCalc_() {
     if (!price.packsManual) syncAutoPacks_();
     var html = '<button type="button" class="nx-link" data-act="price-back">← Назад</button>';
@@ -1076,8 +1071,6 @@
         '<button type="button" class="b-seg__item' + (price.activeDog === 2 ? " b-seg__item--on" : "") + '" data-act="cl-dog" data-n="2">' + esc(price.dogNames[2] || "Собака 2") + "</button></div>";
     }
     html += field("cxDogName", price.dogNames[price.activeDog] || "", "Кличка");
-    html += '<p class="b-lbl">N доставок</p>' + field("cxDelN", price.deliveriesN, "2", 'inputmode="numeric"');
-    html += '<p class="b-note" id="cxDelivLine">' + esc(delivLine(price.deliveriesN)) + "</p>";
     html += '<p class="b-lbl">Пакеты <span class="b-note" data-pack-byn>' + esc(rubShort_(packagesBynNow())) + " р</span></p>" + packsHtml("cxP", price.packs, [["small", "мал"], ["medium", "ср"], ["large", "бол"], ["legs", "ножк"]]);
     html += '<button type="button" class="b-btn b-btn--sec" data-act="cl-repack" style="margin-top:8px">Пересчитать пакеты</button>';
     html += basketBlock();
@@ -2047,11 +2040,9 @@
     }
   }
 
-  // calc-cost-tab-h1: себес всегда как ПП без наценки (quoteCostTab_)
+  // calc-cost-tab-h1: себес без наценки; доставка внутри quoteCostTab_ всегда 9 (N=1)
   async function buildCostOffer(list) {
     if (!price.packsManual) syncAutoPacks_();
-    var nOffer = monthN(price.deliveriesN);
-    price.deliveriesN = nOffer;
     var cost = 0;
     if (Number(price._cost) > 0 && price._costKey === basketCostKey_(list)) {
       cost = Number(price._cost);
@@ -2059,7 +2050,7 @@
       var res = await liveCalc(list, {
         scheme: price.scheme,
         coef: price.coef,
-        deliveriesN: nOffer,
+        deliveriesN: 1,
         forNew: 1,
         mode: "pp"
       });
@@ -2073,7 +2064,6 @@
     var quote = P().quoteCostTab_({
       costSum: cost,
       list: list,
-      deliveriesN: nOffer,
       packagesByn: packagesByn
     });
     var message = P().composeCostTabMessage_(list, quote, "");

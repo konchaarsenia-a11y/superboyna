@@ -2546,22 +2546,20 @@ var ASM_CHEW_PER_BIG = 4;
   }
 
   /**
-   * calc-cost-tab-h1: вкладка «Себес» — составляющие как у ПП без наценки
-   * (без coef/M и без наценки фракций). Не трогает quotePp / applyLocalPpFact_.
+   * calc-cost-tab-h1: Себес = сырьё + recover ПП + доставка 9 (N=1) + пакеты;
+   * без coef/фракций. Не трогает quotePp / applyLocalPpFact_.
    */
   function quoteCostTab_(opts) {
     opts = opts || {};
     var list = opts.list || [];
     var raw = Math.round((Number(opts.costSum) || 0) * 100) / 100;
-    var n = monthDeliveriesN_(opts.deliveriesN);
+    // calc-cost-tab-h1: в Себес всегда одна доставка, фиксировано 9 (не 7.60×N)
+    var n = 1;
     var packs = opts.packagesByn;
     if (packs == null && opts.packCounts) packs = packagesBynFromUCountsLocal_(opts.packCounts);
     packs = Math.round((Number(packs) || 0) * 100) / 100;
     var recover = recoverBynFromBasketLocal_(list);
-    var delivery = Math.round(PP_RAW26_DELIVERY_PER * n * 100) / 100;
-    var road = Math.round(STATS_DELIVERY_FUEL_PER * n * 100) / 100;
-    var assembly = Math.round(3 * n * 100) / 100;
-    var cleanSlice = Math.round(0.6 * n * 100) / 100;
+    var delivery = Math.round((Number(PP_RAW26_RETAIL_DELIVERY_PER) || 9) * 100) / 100;
     var total = Math.round((raw + recover + delivery + packs) * 100) / 100;
     return {
       total: total,
@@ -2572,9 +2570,6 @@ var ASM_CHEW_PER_BIG = 4;
         deliveryByn: delivery,
         packagesByn: packs,
         deliveriesN: n,
-        roadByn: road,
-        assemblyByn: assembly,
-        cleanSliceByn: cleanSlice,
         factCost: total,
         markup: 0,
         fractionMarkup: 0
@@ -2582,27 +2577,22 @@ var ASM_CHEW_PER_BIG = 4;
     };
   }
 
-  /** calc-cost-tab-h1: текст разбивки для вкладки Себес (без наценки). */
+  /** calc-cost-tab-h1: разбивка Себес; доставка одной строкой 9, без 4+3+0.6. */
   function composeCostTabMessage_(list, quote, note) {
     quote = quote || {};
     var fact = quote.fact || {};
-    var n = Number(fact.deliveriesN) || 1;
     var raw = Number(fact.rawCost) || 0;
     var recover = Number(fact.recoverByn) || 0;
     var delivery = Number(fact.deliveryByn) || 0;
     var packs = Number(fact.packagesByn) || 0;
     var total = Number(quote.total) || 0;
-    // calc-cost-tab-h1: копейки в разбивке (не roundRub) — сверка с ручным счётом
     var rub = function (x) { return money2_(x); };
     var lines = [];
     lines.push("Себес");
     lines.push("");
     lines.push("Сырьё (позиции): " + rub(raw) + " BYN");
     lines.push("Recover: " + rub(recover) + " BYN");
-    lines.push("Бензин 4×" + n + ": " + rub(Number(fact.roadByn) || 4 * n) + " BYN");
-    lines.push("Сборщик 3×" + n + ": " + rub(Number(fact.assemblyByn) || 3 * n) + " BYN");
-    lines.push("В чистое 0.60×" + n + ": " + rub(Number(fact.cleanSliceByn) || 0.6 * n) + " BYN");
-    lines.push("Доставка всего: " + rub(delivery) + " BYN");
+    lines.push("Доставка: " + rub(delivery) + " BYN");
     lines.push("Пакеты: " + rub(packs) + " BYN");
     lines.push("");
     lines.push("Итого себес: " + rub(total) + " BYN");

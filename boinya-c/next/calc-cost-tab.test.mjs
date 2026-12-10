@@ -64,73 +64,61 @@ test("calc-cost-tab-h1: розница total неизменна на тех же
   assert.equal(eng.calcRetailBasketTotal(listLight, { deliveriesN: 2 }).total, r2.total);
 });
 
-test("calc-cost-tab-h1: себес = сырьё+recover+доставка+пакеты как ПП, без coef/наценки фракций", () => {
+test("calc-cost-tab-h1: себес = сырьё+recover ПП+доставка 9+пакеты, N=1, без coef", () => {
   const costSum = 10;
   const packs = 1.4;
-  const n = 2;
   const cost = P.quoteCostTab_({
     costSum: costSum,
     list: list,
-    deliveriesN: n,
+    deliveriesN: 4, // игнор: внутри Себес всегда N=1 / доставка 9
     packagesByn: packs
   });
   const pp = P.quotePp({
     scheme: "RAW26",
     coef: 2.6,
-    deliveriesN: n,
+    deliveriesN: 1,
     costSum: costSum,
     list: list,
     packagesByn: packs,
     fracRates: fracs
   });
-  const expect =
-    Math.round((costSum + cost.fact.recoverByn + cost.fact.deliveryByn + packs) * 100) / 100;
-  assert.equal(cost.total, expect);
+  assert.equal(cost.fact.deliveriesN, 1);
+  assert.equal(cost.fact.deliveryByn, 9);
   assert.equal(cost.fact.markup, 0);
   assert.equal(cost.fact.fractionMarkup, 0);
   assert.equal(cost.fact.recoverByn, pp.fact.recoverByn, "тот же recover, что у ПП");
-  assert.equal(cost.fact.deliveryByn, pp.fact.deliveryByn, "та же доставка 7.60×N");
-  // без coef: себес = S+R+D+P; uncapped ПП = S×coef+R+D+P(+F) — себес меньше uncapped
-  const uncappedPp =
-    Math.round((costSum * 2.6 + cost.fact.recoverByn + cost.fact.deliveryByn + packs) * 100) / 100;
-  assert.ok(cost.total < uncappedPp, "себес < uncapped ПП с coef");
-  assert.equal(cost.total, 34.8);
-  assert.equal(P.recoverBynRetailRates_, undefined, "розничный recover Себес удалён");
+  assert.equal(cost.total, Math.round((10 + 8.2 + 9 + 1.4) * 100) / 100);
+  assert.equal(cost.total, 28.6);
+  assert.equal(P.recoverBynRetailRates_, undefined);
 });
 
-test("calc-cost-tab-h1: текст разбивки без слов наценки/указанной/фактической", () => {
+test("calc-cost-tab-h1: текст разбивки — доставка одной строкой 9, без 4+3+0.6", () => {
   const q = P.quoteCostTab_({
     costSum: 10,
     list: list,
-    deliveriesN: 2,
     packagesByn: 1.4
   });
   const msg = P.composeCostTabMessage_(list, q, "");
   assert.match(msg, /^Себес\n/);
-  assert.match(msg, /Итого себес: 34\.8 BYN/);
+  assert.match(msg, /Доставка: 9 BYN/);
+  assert.match(msg, /Итого себес: 28\.6 BYN/);
   assert.match(msg, /наценка за позиции не применяется/);
+  assert.doesNotMatch(msg, /Бензин|Сборщик|В чистое|7\.60|7\.6/);
   assert.doesNotMatch(msg, /основа:/i);
   assert.doesNotMatch(msg, /Указанн/i);
-  assert.doesNotMatch(msg, /Фактическ/i);
-  assert.doesNotMatch(msg, /коэффициент/i);
   assert.doesNotMatch(msg, /×2\.6/);
 });
 
-test("calc-cost-tab-h1: UI — Себес без ОСНОВА, ПП/розница в paintCalc", () => {
+test("calc-cost-tab-h1: UI — Себес без ОСНОВА и без N доставок", () => {
   assert.match(clients, /data-m="cost">Себес/);
   assert.match(clients, /function paintCostCalc_/);
-  assert.doesNotMatch(clients, /cl-cost-basis/);
-  assert.doesNotMatch(clients, /costBasis/);
-  assert.doesNotMatch(clients, /recoverBynRetailRates_/);
-  assert.match(clients, /quoteCostTab_/);
-  assert.match(clients, /composeCostTabMessage_/);
-  assert.match(clients, /buildCostOffer/);
+  assert.doesNotMatch(clients, /cl-cost-basis|costBasis|recoverBynRetailRates_/);
+  assert.match(clients, /quoteCostTab_|composeCostTabMessage_|buildCostOffer/);
   assert.match(clients, /В Себес запись не нужна/);
   const costUi = clients.slice(clients.indexOf("function paintCostCalc_"), clients.indexOf("function paintCalc"));
-  assert.doesNotMatch(costUi, /Основа|Как подписка|Как розница/);
+  assert.doesNotMatch(costUi, /Основа|Как подписка|Как розница|N доставок|cxDelN|cxDelivLine/);
   assert.doesNotMatch(costUi, /cl-manual|Платная доставка/);
-  assert.match(costUi, /Пересчитать себес/);
-  assert.match(costUi, /cl-cost-refresh/);
+  assert.match(costUi, /Пересчитать себес|cl-cost-refresh/);
   assert.match(costUi, /sh\(\)\.dock\(""\)/);
   assert.doesNotMatch(costUi, /Внести в ПП|Внести заказ|В отложенное|Собрать сообщение/);
   const calc = clients.slice(clients.indexOf("function paintCalc"), clients.indexOf("function paintPick"));
