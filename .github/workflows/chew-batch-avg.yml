@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/chew-batch-avg.yml
       - scripts/chew-batch-avg-live.mjs
+      - scripts/chew-batch-avg-parse.test.mjs # wrangler-json-h1
       - boinya-c/proxy/price-canon-v2.js
       - boinya-c/proxy/worker.js
       - boinya-c/next/retail-admin.js
@@ -15,6 +16,7 @@ on:
     paths:
       - .github/workflows/chew-batch-avg.yml
       - scripts/chew-batch-avg-live.mjs
+      - scripts/chew-batch-avg-parse.test.mjs # wrangler-json-h1
       - boinya-c/proxy/price-canon-v2.js
       - boinya-c/proxy/worker.js
       - boinya-c/next/retail-admin.js
@@ -33,7 +35,8 @@ jobs:
         with:
           node-version: "22"
       - name: formula unit
-        run: node --test boinya-c/proxy/price-canon-v2.test.mjs
+        # wrangler-json-h1: + parseWrangler unit (npm warn trailer)
+        run: node --test boinya-c/proxy/price-canon-v2.test.mjs scripts/chew-batch-avg-parse.test.mjs
 
   live:
     # chew-batch-avg: live на PR (мягко), push/main и dispatch (жёстко).
