@@ -64,12 +64,11 @@ test("calc-cost-tab-h1: розница total неизменна на тех же
   assert.equal(eng.calcRetailBasketTotal(listLight, { deliveriesN: 2 }).total, r2.total);
 });
 
-test("calc-cost-tab-h1: себес ПП = сырьё+recover+доставка+пакеты, без coef/наценки фракций", () => {
+test("calc-cost-tab-h1: себес = сырьё+recover+доставка+пакеты как ПП, без coef/наценки фракций", () => {
   const costSum = 10;
   const packs = 1.4;
   const n = 2;
   const cost = P.quoteCostTab_({
-    basis: "pp",
     costSum: costSum,
     list: list,
     deliveriesN: n,
@@ -96,71 +95,44 @@ test("calc-cost-tab-h1: себес ПП = сырьё+recover+доставка+п
     Math.round((costSum * 2.6 + cost.fact.recoverByn + cost.fact.deliveryByn + packs) * 100) / 100;
   assert.ok(cost.total < uncappedPp, "себес < uncapped ПП с coef");
   assert.equal(cost.total, 34.8);
-});
-
-test("calc-cost-tab-h1: себес розница без наценки, recover 3.90/0.90, доставка 9×N", () => {
-  const costSum = 10;
-  const paid = P.quoteCostTab_({
-    basis: "retail",
-    costSum: costSum,
-    list: list,
-    deliveriesN: 1,
-    retailDelivery: "paid"
-  });
-  const free = P.quoteCostTab_({
-    basis: "retail",
-    costSum: costSum,
-    list: list,
-    deliveriesN: 1,
-    retailDelivery: "free"
-  });
-  // 200г × 3.90/100 + 2шт × 0.90 = 7.8 + 1.8 = 9.6
-  assert.equal(paid.fact.recoverByn, 9.6);
-  assert.equal(paid.fact.deliveryByn, 9);
-  assert.equal(paid.fact.packagesByn, 0);
-  assert.equal(paid.total, Math.round((10 + 9.6 + 9) * 100) / 100);
-  assert.equal(free.fact.deliveryByn, 0);
-  assert.equal(free.total, Math.round((10 + 9.6) * 100) / 100);
-  assert.equal(paid.fact.markup, 0);
-  const retail = eng.calcRetailBasketTotal(list, { deliveriesN: 1 });
-  assert.ok(paid.total < P.retailOfferTotal_(retail.total) || retail.delivery === 0 || true);
-  // розничный оффер (с наценкой) выше себеса при платной доставке
-  assert.ok(P.retailOfferTotal_(retail.total) > paid.fact.rawCost);
+  assert.equal(P.recoverBynRetailRates_, undefined, "розничный recover Себес удалён");
 });
 
 test("calc-cost-tab-h1: текст разбивки без слов наценки/указанной/фактической", () => {
   const q = P.quoteCostTab_({
-    basis: "pp",
     costSum: 10,
     list: list,
     deliveriesN: 2,
     packagesByn: 1.4
   });
   const msg = P.composeCostTabMessage_(list, q, "");
+  assert.match(msg, /^Себес\n/);
   assert.match(msg, /Итого себес: 34\.8 BYN/);
   assert.match(msg, /наценка за позиции не применяется/);
+  assert.doesNotMatch(msg, /основа:/i);
   assert.doesNotMatch(msg, /Указанн/i);
   assert.doesNotMatch(msg, /Фактическ/i);
   assert.doesNotMatch(msg, /коэффициент/i);
   assert.doesNotMatch(msg, /×2\.6/);
 });
 
-test("calc-cost-tab-h1: UI — вкладка Себес отдельным paintCostCalc_, ПП/розница в paintCalc", () => {
+test("calc-cost-tab-h1: UI — Себес без ОСНОВА, ПП/розница в paintCalc", () => {
   assert.match(clients, /data-m="cost">Себес/);
   assert.match(clients, /function paintCostCalc_/);
-  assert.match(clients, /cl-cost-basis/);
-  assert.match(clients, /costBasis/);
+  assert.doesNotMatch(clients, /cl-cost-basis/);
+  assert.doesNotMatch(clients, /costBasis/);
+  assert.doesNotMatch(clients, /recoverBynRetailRates_/);
   assert.match(clients, /quoteCostTab_/);
   assert.match(clients, /composeCostTabMessage_/);
   assert.match(clients, /buildCostOffer/);
   assert.match(clients, /В Себес запись не нужна/);
   const costUi = clients.slice(clients.indexOf("function paintCostCalc_"), clients.indexOf("function paintCalc"));
-  assert.match(costUi, /Основа/);
+  assert.doesNotMatch(costUi, /Основа|Как подписка|Как розница/);
+  assert.doesNotMatch(costUi, /cl-manual|Платная доставка/);
   assert.match(costUi, /Пересчитать себес/);
   assert.match(costUi, /cl-cost-refresh/);
   assert.match(costUi, /sh\(\)\.dock\(""\)/);
   assert.doesNotMatch(costUi, /Внести в ПП|Внести заказ|В отложенное|Собрать сообщение/);
-  // paintCalc для ПП/розницы: ранняя ветка cost + кнопка Себес, иначе как main
   const calc = clients.slice(clients.indexOf("function paintCalc"), clients.indexOf("function paintPick"));
   assert.match(calc, /if \(price\.mode === "cost"\)/);
   assert.match(calc, /if \(price\.mode === "retail"\) \{[^}]*cl-manual/);

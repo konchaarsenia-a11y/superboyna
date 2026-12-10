@@ -40,8 +40,6 @@
   function blankPrice() {
     return {
       mode: "pp",
-      // calc-cost-tab-h1: основа расчёта себеса (pp|retail), только для mode=cost
-      costBasis: "pp",
       baskets: { 1: [], 2: [] },
       dogCount: 1,
       activeDog: 1,
@@ -271,8 +269,8 @@
 
   function delivLine(raw) {
     var n = monthN(raw);
-    // calc-cost-tab-h1: во вкладке Себес (основа ПП) доставка 7.60×N, не розничные 9
-    if (price.mode === "cost" && price.costBasis !== "retail") {
+    // calc-cost-tab-h1: во вкладке Себес доставка как в ПП (7.60×N), не розничные 9
+    if (price.mode === "cost") {
       var per = (P() && P().PP_RAW26_DELIVERY_PER) || 7.6;
       return "Доставка " + per + "×" + n + " = " + (Math.round(per * n * 100) / 100) + " р";
     }
@@ -1061,26 +1059,14 @@
     return html;
   }
 
-  // calc-cost-tab-h1: UI вкладки Себес отдельно — paintCalc для ПП/розницы как на main
+  // calc-cost-tab-h1: UI вкладки Себес отдельно — всегда как ПП без наценки; без блока «Основа»
   function paintCostCalc_() {
     if (!price.packsManual) syncAutoPacks_();
-    var basis = price.costBasis === "retail" ? "retail" : "pp";
     var html = '<button type="button" class="nx-link" data-act="price-back">← Назад</button>';
     html += '<p class="b-lbl">Режим</p><div class="b-seg">' +
       '<button type="button" class="b-seg__item" data-act="cl-mode" data-m="pp">Подписка</button>' +
       '<button type="button" class="b-seg__item" data-act="cl-mode" data-m="retail">Розница</button>' +
       '<button type="button" class="b-seg__item b-seg__item--on" data-act="cl-mode" data-m="cost">Себес</button></div>';
-    html += '<p class="b-lbl">Основа</p><div class="b-seg">' +
-      '<button type="button" class="b-seg__item' + (basis === "pp" ? " b-seg__item--on" : "") + '" data-act="cl-cost-basis" data-b="pp">Как подписка</button>' +
-      '<button type="button" class="b-seg__item' + (basis === "retail" ? " b-seg__item--on" : "") + '" data-act="cl-cost-basis" data-b="retail">Как розница</button></div>' +
-      '<p class="b-note">Без наценки за позиции: сырьё + recover + доставка' + (basis === "pp" ? " + пакеты" : "") + "</p>";
-    if (basis === "retail") {
-      var retailNow = retailCalcChoice_(eng(), allItems(), price.retailDelivery);
-      html += '<p class="b-lbl">Доставка</p><div class="b-seg">' +
-        '<button type="button" class="b-seg__item' + (retailNow.mode === "paid" ? " b-seg__item--on" : "") + '" data-act="cl-rdel" data-v="paid">Платная доставка</button>' +
-        '<button type="button" class="b-seg__item' + (retailNow.mode === "free" ? " b-seg__item--on" : "") + '" data-act="cl-rdel" data-v="free">Без доставки</button></div>' +
-        '<p class="b-note">' + esc(retailNow.note) + "</p>";
-    }
     html += '<p class="b-lbl">Собаки</p><div class="b-seg">' +
       '<button type="button" class="b-seg__item' + (price.dogCount === 1 ? " b-seg__item--on" : "") + '" data-act="cl-dogs" data-n="1">1</button>' +
       '<button type="button" class="b-seg__item' + (price.dogCount === 2 ? " b-seg__item--on" : "") + '" data-act="cl-dogs" data-n="2">2</button></div>';
@@ -1090,18 +1076,13 @@
         '<button type="button" class="b-seg__item' + (price.activeDog === 2 ? " b-seg__item--on" : "") + '" data-act="cl-dog" data-n="2">' + esc(price.dogNames[2] || "Собака 2") + "</button></div>";
     }
     html += field("cxDogName", price.dogNames[price.activeDog] || "", "Кличка");
-    if (basis !== "retail") {
-      html += '<p class="b-lbl">N доставок</p>' + field("cxDelN", price.deliveriesN, "2", 'inputmode="numeric"');
-      html += '<p class="b-note" id="cxDelivLine">' + esc(delivLine(price.deliveriesN)) + "</p>";
-      html += '<p class="b-lbl">Пакеты <span class="b-note" data-pack-byn>' + esc(rubShort_(packagesBynNow())) + " р</span></p>" + packsHtml("cxP", price.packs, [["small", "мал"], ["medium", "ср"], ["large", "бол"], ["legs", "ножк"]]);
-      html += '<button type="button" class="b-btn b-btn--sec" data-act="cl-repack" style="margin-top:8px">Пересчитать пакеты</button>';
-    }
+    html += '<p class="b-lbl">N доставок</p>' + field("cxDelN", price.deliveriesN, "2", 'inputmode="numeric"');
+    html += '<p class="b-note" id="cxDelivLine">' + esc(delivLine(price.deliveriesN)) + "</p>";
+    html += '<p class="b-lbl">Пакеты <span class="b-note" data-pack-byn>' + esc(rubShort_(packagesBynNow())) + " р</span></p>" + packsHtml("cxP", price.packs, [["small", "мал"], ["medium", "ср"], ["large", "бол"], ["legs", "ножк"]]);
+    html += '<button type="button" class="b-btn b-btn--sec" data-act="cl-repack" style="margin-top:8px">Пересчитать пакеты</button>';
     html += basketBlock();
     html += '<p class="b-lbl">Чеклист Instagram</p>' + area("cxIg", price.ig, "Вставь список из Direct");
     html += actions('<button type="button" class="b-btn b-btn--sec" data-act="cl-ig">В состав</button><button type="button" class="b-btn b-btn--sec" data-act="cl-ig-clear">Очистить</button>');
-    if (basis === "retail") {
-      html += '<button type="button" class="b-btn b-btn--sec" data-act="cl-manual" style="margin-top:8px">Ручной ввод</button>';
-    }
     if (price.message) {
       html += '<article class="b-card" id="cxMsg" style="margin-top:12px;white-space:pre-wrap">' + esc(price.message) + "</article>";
     }
@@ -2066,12 +2047,11 @@
     }
   }
 
-  // calc-cost-tab-h1: расчёт себеса без наценки (обёртка quoteCostTab_)
+  // calc-cost-tab-h1: себес всегда как ПП без наценки (quoteCostTab_)
   async function buildCostOffer(list) {
     if (!price.packsManual) syncAutoPacks_();
-    var basis = price.costBasis === "retail" ? "retail" : "pp";
-    var nOffer = basis === "retail" ? Math.max(1, monthN(price.deliveriesN) || 1) : monthN(price.deliveriesN);
-    if (basis !== "retail") price.deliveriesN = nOffer;
+    var nOffer = monthN(price.deliveriesN);
+    price.deliveriesN = nOffer;
     var cost = 0;
     if (Number(price._cost) > 0 && price._costKey === basketCostKey_(list)) {
       cost = Number(price._cost);
@@ -2081,7 +2061,7 @@
         coef: price.coef,
         deliveriesN: nOffer,
         forNew: 1,
-        mode: basis === "retail" ? "retail" : "pp"
+        mode: "pp"
       });
       cost = res ? P().recalcPpCostSum(res, list) : (Number(price._cost) || 0);
       if (cost > 0) {
@@ -2089,14 +2069,12 @@
         price._costKey = basketCostKey_(list);
       }
     }
-    var packagesByn = basis === "pp" ? packagesBynNow() : 0;
+    var packagesByn = packagesBynNow();
     var quote = P().quoteCostTab_({
-      basis: basis,
       costSum: cost,
       list: list,
       deliveriesN: nOffer,
-      packagesByn: packagesByn,
-      retailDelivery: price.retailDelivery
+      packagesByn: packagesByn
     });
     var message = P().composeCostTabMessage_(list, quote, "");
     return { cost: cost, quote: quote, total: quote.total, message: message, packagesByn: packagesByn };
@@ -2893,15 +2871,7 @@
       var rawM = String(node.getAttribute("data-m") || "");
       var nextMode = rawM === "retail" ? "retail" : (rawM === "cost" ? "cost" : "pp");
       if (nextMode !== price.mode) price.retailDelivery = "";
-      if (nextMode === "cost" && !price.costBasis) price.costBasis = "pp";
       price.mode = nextMode;
-      paint();
-      schedulePpMessage();
-      return true;
-    }
-    // calc-cost-tab-h1: переключатель основы внутри Себес
-    if (act === "cl-cost-basis") {
-      price.costBasis = node.getAttribute("data-b") === "retail" ? "retail" : "pp";
       paint();
       schedulePpMessage();
       return true;
@@ -2914,12 +2884,6 @@
       price.retailDelivery = node.getAttribute("data-v") === "paid" ? "paid" : "free";
       var retailList = allItems();
       if (retailList.length) {
-        // calc-cost-tab-h1: в Себес на основе розницы — пересчёт себеса, не розничной цены
-        if (price.mode === "cost") {
-          schedulePpMessage();
-          paint();
-          return true;
-        }
         var retailPick = retailWithPacks_(retailList);
         price.fact = retailPick.total;
         price.message = P().composeRetailClientMessage(retailList, retailPick.total, price.note);
