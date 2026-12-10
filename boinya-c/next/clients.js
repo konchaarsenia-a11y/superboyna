@@ -1054,8 +1054,44 @@
     return html;
   }
 
+  // calc-cost-tab-h1: Себес — без N; доставка всегда 9 (N=1); без блока «Основа»
+  function paintCostCalc_() {
+    if (!price.packsManual) syncAutoPacks_();
+    var html = '<button type="button" class="nx-link" data-act="price-back">← Назад</button>';
+    html += '<p class="b-lbl">Режим</p><div class="b-seg">' +
+      '<button type="button" class="b-seg__item" data-act="cl-mode" data-m="pp">Подписка</button>' +
+      '<button type="button" class="b-seg__item" data-act="cl-mode" data-m="retail">Розница</button>' +
+      '<button type="button" class="b-seg__item b-seg__item--on" data-act="cl-mode" data-m="cost">Себес</button></div>';
+    html += '<p class="b-lbl">Собаки</p><div class="b-seg">' +
+      '<button type="button" class="b-seg__item' + (price.dogCount === 1 ? " b-seg__item--on" : "") + '" data-act="cl-dogs" data-n="1">1</button>' +
+      '<button type="button" class="b-seg__item' + (price.dogCount === 2 ? " b-seg__item--on" : "") + '" data-act="cl-dogs" data-n="2">2</button></div>';
+    if (price.dogCount === 2) {
+      html += '<div class="b-seg" style="margin-top:8px">' +
+        '<button type="button" class="b-seg__item' + (price.activeDog === 1 ? " b-seg__item--on" : "") + '" data-act="cl-dog" data-n="1">' + esc(price.dogNames[1] || "Собака 1") + "</button>" +
+        '<button type="button" class="b-seg__item' + (price.activeDog === 2 ? " b-seg__item--on" : "") + '" data-act="cl-dog" data-n="2">' + esc(price.dogNames[2] || "Собака 2") + "</button></div>";
+    }
+    html += field("cxDogName", price.dogNames[price.activeDog] || "", "Кличка");
+    html += '<p class="b-lbl">Пакеты <span class="b-note" data-pack-byn>' + esc(rubShort_(packagesBynNow())) + " р</span></p>" + packsHtml("cxP", price.packs, [["small", "мал"], ["medium", "ср"], ["large", "бол"], ["legs", "ножк"]]);
+    html += '<button type="button" class="b-btn b-btn--sec" data-act="cl-repack" style="margin-top:8px">Пересчитать пакеты</button>';
+    html += basketBlock();
+    html += '<p class="b-lbl">Чеклист Instagram</p>' + area("cxIg", price.ig, "Вставь список из Direct");
+    html += actions('<button type="button" class="b-btn b-btn--sec" data-act="cl-ig">В состав</button><button type="button" class="b-btn b-btn--sec" data-act="cl-ig-clear">Очистить</button>');
+    if (price.message) {
+      html += '<article class="b-card" id="cxMsg" style="margin-top:12px;white-space:pre-wrap">' + esc(price.message) + "</article>";
+    }
+    html += '<div id="cxCalcTail" style="margin-top:8px">' +
+      '<button type="button" class="b-btn b-btn--main" data-act="cl-cost-refresh">Пересчитать себес</button></div>';
+    sh().dock("");
+    sh().main(html);
+  }
+
   function paintCalc() {
     if (!price.packsManual) syncAutoPacks_();
+    // calc-cost-tab-h1: Себес — отдельный paint, ПП/розница ниже как на main
+    if (price.mode === "cost") {
+      paintCostCalc_();
+      return;
+    }
     var html = '<button type="button" class="nx-link" data-act="price-back">← Назад</button>';
     if (enroll && price.mode !== "retail") {
       html += '<article class="b-card" id="enrollCard"><p class="b-lbl">Внести в ПП</p>' +
@@ -1071,7 +1107,9 @@
     }
     html += '<p class="b-lbl">Режим</p><div class="b-seg">' +
       '<button type="button" class="b-seg__item' + (price.mode === "pp" ? " b-seg__item--on" : "") + '" data-act="cl-mode" data-m="pp">Подписка</button>' +
-      '<button type="button" class="b-seg__item' + (price.mode === "retail" ? " b-seg__item--on" : "") + '" data-act="cl-mode" data-m="retail">Розница</button></div>';
+      '<button type="button" class="b-seg__item' + (price.mode === "retail" ? " b-seg__item--on" : "") + '" data-act="cl-mode" data-m="retail">Розница</button>' +
+      // calc-cost-tab-h1: кнопка третьей вкладки (логика в paintCostCalc_)
+      '<button type="button" class="b-seg__item" data-act="cl-mode" data-m="cost">Себес</button></div>';
     if (price.mode === "retail") {
       var retailNow = retailCalcChoice_(eng(), allItems(), price.retailDelivery);
       html += '<p class="b-lbl">Доставка</p><div class="b-seg">' +
@@ -1466,7 +1504,8 @@
       if (el.value !== next) el.value = next;
     });
     var note = document.querySelector("[data-pack-byn]");
-    if (note) note.textContent = rubShort_(packagesBynNow()) + " р в цене";
+    // calc-cost-tab-h1: в Себес подпись без «в цене» (наценки нет)
+    if (note) note.textContent = rubShort_(packagesBynNow()) + (price.mode === "cost" ? " р" : " р в цене");
   }
 
   function retailWithPacks_(list) {
@@ -1970,6 +2009,11 @@
     var box = document.getElementById("cxMsg");
     if (box) {
       box.textContent = text;
+      // calc-cost-tab-h1: в Себес не показываем «Копировать сообщение»
+      if (price.mode === "cost") {
+        var oldCopy = document.getElementById("cxMsgCopy");
+        if (oldCopy) oldCopy.remove();
+      }
       return;
     }
     var main = document.getElementById("nxMain");
@@ -1983,7 +2027,8 @@
     var tail = document.getElementById("cxCalcTail");
     if (tail && tail.parentNode) tail.parentNode.insertBefore(art, tail);
     else main.appendChild(art);
-    if (!document.getElementById("cxMsgCopy")) {
+    // calc-cost-tab-h1: без кнопки копирования во вкладке Себес
+    if (price.mode !== "cost" && !document.getElementById("cxMsgCopy")) {
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = "b-btn b-btn--sec";
@@ -1995,6 +2040,36 @@
     }
   }
 
+  // calc-cost-tab-h1: себес без наценки; доставка внутри quoteCostTab_ всегда 9 (N=1)
+  async function buildCostOffer(list) {
+    if (!price.packsManual) syncAutoPacks_();
+    var cost = 0;
+    if (Number(price._cost) > 0 && price._costKey === basketCostKey_(list)) {
+      cost = Number(price._cost);
+    } else {
+      var res = await liveCalc(list, {
+        scheme: price.scheme,
+        coef: price.coef,
+        deliveriesN: 1,
+        forNew: 1,
+        mode: "pp"
+      });
+      cost = res ? P().recalcPpCostSum(res, list) : (Number(price._cost) || 0);
+      if (cost > 0) {
+        price._cost = cost;
+        price._costKey = basketCostKey_(list);
+      }
+    }
+    var packagesByn = packagesBynNow();
+    var quote = P().quoteCostTab_({
+      costSum: cost,
+      list: list,
+      packagesByn: packagesByn
+    });
+    var message = P().composeCostTabMessage_(list, quote, "");
+    return { cost: cost, quote: quote, total: quote.total, message: message, packagesByn: packagesByn };
+  }
+
   async function refreshLiveMessage() {
     if (seg !== "calc") return;
     var list = allItems();
@@ -2002,6 +2077,15 @@
     var seq = ++ppMsgSeq;
     if (!price.packsManual) syncAutoPacks_();
     paintPackInputs_();
+    // calc-cost-tab-h1: живой пересчёт вкладки Себес
+    if (price.mode === "cost") {
+      var costBuilt = await buildCostOffer(list);
+      if (seq !== ppMsgSeq || seg !== "calc" || price.mode !== "cost") return;
+      price.fact = costBuilt.total;
+      price.message = costBuilt.message;
+      paintMessage(price.message);
+      return;
+    }
     if (price.mode === "retail") {
       var local = retailWithPacks_(list);
       if (seq !== ppMsgSeq || seg !== "calc" || price.mode !== "retail") return;
@@ -2012,7 +2096,7 @@
     }
     if (Number(price._cost) > 0 && price._costKey === basketCostKey_(list)) {
       var quick = offerFromCost_(list, Number(price._cost), null);
-      if (seq === ppMsgSeq && seg === "calc" && price.mode !== "retail") {
+      if (seq === ppMsgSeq && seg === "calc" && price.mode !== "retail" && price.mode !== "cost") {
         keepEnrollFact_(quick.sub);
         price.fact = quick.sub;
         price.message = quick.message;
@@ -2020,7 +2104,7 @@
       }
     }
     var built = await buildPpOffer(list);
-    if (seq !== ppMsgSeq || seg !== "calc" || price.mode === "retail") return;
+    if (seq !== ppMsgSeq || seg !== "calc" || price.mode === "retail" || price.mode === "cost") return;
     if (!(built.cost > 0) && !(built.fact > 0) && !(built.packagesByn > 0)) return;
     keepEnrollFact_(built.sub);
     price.fact = built.sub;
@@ -2031,6 +2115,14 @@
   async function compose() {
     var list = allItems();
     if (!list.length) { sh().toast("Сначала набери состав"); return; }
+    // calc-cost-tab-h1: Себес без «Собрать сообщение» — только пересчёт
+    if (price.mode === "cost") {
+      var costBuilt = await buildCostOffer(list);
+      price.fact = costBuilt.total;
+      price.message = costBuilt.message;
+      paint();
+      return;
+    }
     if (price.mode === "retail") {
       var local = retailWithPacks_(list);
       price.fact = local.total;
@@ -2765,11 +2857,17 @@
     /* t516u-clients #10: «Отметить контакт» убрана — no-op на старых кнопках. */
     if (act === "cl-touch") { sh().toast("Контакт больше не отмечаем — смотри опросник"); return true; }
     if (act === "cl-mode") {
-      var nextMode = node.getAttribute("data-m") === "retail" ? "retail" : "pp";
+      // calc-cost-tab-h1: режимы pp | retail | cost
+      var rawM = String(node.getAttribute("data-m") || "");
+      var nextMode = rawM === "retail" ? "retail" : (rawM === "cost" ? "cost" : "pp");
       if (nextMode !== price.mode) price.retailDelivery = "";
       price.mode = nextMode;
       paint();
       schedulePpMessage();
+      return true;
+    }
+    if (act === "cl-cost-refresh") {
+      compose();
       return true;
     }
     if (act === "cl-rdel") {
@@ -2799,9 +2897,18 @@
     if (act === "cl-ig-clear") { price.ig = ""; paint(); return true; }
     if (act === "cl-compose") { compose(); return true; }
     if (act === "cl-copy") { copyMsg(price.message || pick.text); return true; }
-    if (act === "cl-defer") { deferCalc(); return true; }
-    if (act === "cl-order-open") { openRetailOrder(); return true; }
+    if (act === "cl-defer") {
+      if (price.mode === "cost") { sh().toast("В Себес запись не нужна"); return true; } // calc-cost-tab-h1
+      deferCalc();
+      return true;
+    }
+    if (act === "cl-order-open") {
+      if (price.mode === "cost") { sh().toast("В Себес запись не нужна"); return true; } // calc-cost-tab-h1
+      openRetailOrder();
+      return true;
+    }
     if (act === "cl-enroll-open") {
+      if (price.mode === "cost") { sh().toast("В Себес запись не нужна"); return true; } // calc-cost-tab-h1
       if (price.mode === "retail") { openRetailOrder(); return true; }
       enroll = enroll || { id: "", displayName: "", nick: "", note: price.note, address: "", phone: "", deliveriesN: price.deliveriesN, fact: price.fact || "" };
       paint();
