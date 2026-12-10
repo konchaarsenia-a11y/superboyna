@@ -29,10 +29,32 @@ const PCS_PER_KG = 20;
 const EXPECT_COST = costPieceFromKgPcs_(COST_KG, PCS_PER_KG); /* 2.25 */
 
 function parseWrangler(text) {
+  // wrangler-json-h1: JSON от первой [/{ до парной скобки — хвост npm warn не ломает parse
   const raw = String(text || "");
   const at = raw.search(/[\[{]/);
   if (at < 0) throw new Error("wrangler: нет json");
-  return JSON.parse(raw.slice(at));
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = at; i < raw.length; i++) {
+    const ch = raw[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      continue;
+    }
+    if (ch === "[" || ch === "{") depth++;
+    else if (ch === "]" || ch === "}") {
+      depth--;
+      if (depth === 0) return JSON.parse(raw.slice(at, i + 1));
+    }
+  }
+  throw new Error("wrangler: json не закрыт");
 }
 function d1(sql) {
   const run = spawnSync(
@@ -41,7 +63,8 @@ function d1(sql) {
     { cwd: proxy, encoding: "utf8", env: process.env, maxBuffer: 32 * 1024 * 1024 }
   );
   if (run.status !== 0) throw new Error((run.stderr || run.stdout || "d1").slice(-800));
-  const parsed = parseWrangler((run.stdout || "") + "\n" + (run.stderr || ""));
+  // wrangler-json-h1: только stdout (stderr = npm warn deprecated …)
+  const parsed = parseWrangler(run.stdout || "");
   const block = Array.isArray(parsed) ? parsed[0] : parsed;
   return (block && block.results) || [];
 }
