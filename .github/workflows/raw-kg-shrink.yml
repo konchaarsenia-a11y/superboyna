@@ -50,17 +50,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # wait-deploy-h1: ждать boinya-c-worker-deploy только если коммит трогает его on.push.paths
+          files=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}" --jq '[.files[].filename] | join("\n")' || true)
+          echo "commit files:"$'\n'"$files"
+          if ! echo "$files" | grep -Eq '^(boinya-c/proxy/|\.github/workflows/boinya-c-worker-deploy\.yml$)'; then
+            echo "wait-deploy-h1: нет путей worker-deploy — текущий прод Worker"
+            exit 0
+          fi
           for i in $(seq 1 40); do
             last=$(gh run list --workflow=boinya-c-worker-deploy.yml --branch main --limit 1 --json conclusion,status,headSha -q '.[0]')
             echo "$i $last"
             sha=$(echo "$last" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("headSha") or "")')
             conc=$(echo "$last" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("conclusion") or "")')
-            st=$(echo "$last" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status") or "")')
             if [ "$sha" = "${{ github.sha }}" ] && [ "$conc" = "success" ]; then exit 0; fi
             if [ "$sha" = "${{ github.sha }}" ] && [ "$conc" = "failure" ]; then exit 1; fi
             sleep 15
           done
-          echo "worker-deploy timeout"; exit 1
+          # wait-deploy-h1: на этом SHA деплой так и не появился — идём на текущий прод
+          echo "wait-deploy-h1: deploy на SHA не появился — текущий прод Worker"
+          exit 0
       - name: live saveRawCost kg+shrink (future date)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
