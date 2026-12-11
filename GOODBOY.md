@@ -120,7 +120,7 @@ Goodboy собираем **отдельно** от веб-конвейера Б�
 **Свои** корма + натуралка в том же ПП/кабинете (единый контроль состава и доставки).
 
 ### Фаза 4 — Натив
-App Store / Google Play на базе стабильного web+TG.
+App Store / Google Play на базе кабинета. Проект: `goodboy-native/` (Capacitor, кабинет внутри приложения).
 
 ---
 
@@ -236,6 +236,32 @@ App Store / Google Play на базе стабильного web+TG.
 - [x] Не обещать скидку VARKA, пока партнёр не даёт  
 
 ---
+
+## Нативное приложение (Capacitor)
+
+Кабинет упакован в `goodboy-native/`. Сайт Pages от этого не зависит.
+
+Уже в приложении: статус подписки, состав, ближайшая доставка и списание, заказы, история, пауза, возобновление, отмена, смена рациона / объёма / частоты / адреса / даты. Без сети кабинет открывает последний кэш; правки стоят в очереди со статусом «ожидает отправки». Push подключён в коде, ключей Firebase/APNs пока нет — сборка живёт на заглушке.
+
+### Что сделать владельцу
+
+1. Apple Developer — $99/год. Google Play Console — $25 разово.
+2. Firebase-проект для Android-пушей. Скачать `google-services.json` (пакет `by.goodboy.app`) и заменить `goodboy-native/native-config/google-services.json`. Для iOS — `GoogleService-Info.plist` по образцу в той же папке и APNs-ключ в Firebase.
+3. Секреты подписи в GitHub (имена): `APPLE_TEAM_ID`, `IOS_DISTRIBUTION_CERT_P12`, `IOS_DISTRIBUTION_CERT_PASSWORD`, `IOS_PROVISIONING_PROFILE`, `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+
+### Как собрать
+
+```bash
+cd goodboy-native
+npm ci
+npm run sync
+cp native-config/google-services.json android/app/google-services.json
+cd android && ./gradlew assembleDebug
+```
+
+Debug APK также собирает Action `Goodboy Android debug APK`. iOS: Action `Goodboy iOS` на macOS, архив без подписи, пока нет аккаунта Apple. Дальше — Xcode / Play Console, подпись секретами выше.
+
+Состав, дата, адрес и пауза по-прежнему пишут заказы через уже существующие `gbCabinetSave` / `gbCabinetPause`. Новые действия только в Worker: `gbCabinetResume` (лист АФК → ПП, заказы заново не создаёт) и `gbCabinetPlan` (рацион, объём, частота, отмена — snap `gbSubPlans`, заказы Бойни не трогает). `Code.gs` для этого не менялся.
 
 ## Следующий шаг сборки
 

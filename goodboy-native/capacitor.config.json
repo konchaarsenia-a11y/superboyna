@@ -1,0 +1,23 @@
+{
+  "appId": "by.goodboy.app",
+  "appName": "GOOD BOY",
+  "webDir": "www",
+  "backgroundColor": "#1e2421",
+  "android": {
+    "backgroundColor": "#1e2421"
+  },
+  "ios": {
+    "backgroundColor": "#1e2421",
+    "contentInset": "automatic"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": true,
+      "backgroundColor": "#1e2421",
+      "showSpinner": false
+    },
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
+}

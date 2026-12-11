@@ -126,6 +126,8 @@
 | `gbLogin` | `phone` и/или `nick`, `telegramId?` | Вход подписчика: CRM → связка → `gbMe`-payload |
 | `gbLinkClient` | `telegramId`, `phone` и/или `nick` | Привязка аккаунта к CRM (`matchKey` / `subId` / сегмент) |
 | `gbSavePet` | `telegramId`, `petJson` | Карточка питомца → `GB_Питомцы` |
+| `gbCabinetResume` | `initData` или `telegramId`, `clientChangeId?` | Возобновление: лист АФК → ПП. Новые заказы не создаёт |
+| `gbCabinetPlan` | `op` (`update`/`pause`/`resume`/`cancel`), `ration?`, `volume?`, `frequency?`, `summary?`, `clientChangeId?` | План подписки в snap `gbSubPlans`. Заказы и CRM не пишет |
 
 ### Goodboy: листы связки (клиентский кабинет)
 

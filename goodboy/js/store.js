@@ -41,6 +41,7 @@
         partners: state.partners,
         privilege: state.privilege,
         link: state.link,
+        cabinet: state.cabinet || null,
         intent: state.intent,
         access: state.access,
         demo: state.demo
@@ -72,6 +73,7 @@
     if (loc.partners) state.partners = loc.partners;
     if (loc.privilege) state.privilege = loc.privilege;
     if (loc.link) state.link = loc.link;
+    if (loc.cabinet) state.cabinet = loc.cabinet;
     if (loc.intent) state.intent = loc.intent;
     if (loc.access) state.access = loc.access;
     else if (loc.user) {

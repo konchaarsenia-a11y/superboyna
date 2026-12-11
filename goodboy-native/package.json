@@ -1,0 +1,26 @@
+{
+  "name": "goodboy-native",
+  "private": true,
+  "version": "0.1.0",
+  "description": "GOOD BOY cabinet as a Capacitor app for App Store and Google Play.",
+  "scripts": {
+    "sync": "node scripts/sync-www.mjs",
+    "cap:sync": "npm run sync && cap sync",
+    "android:debug": "npm run sync && cap sync android && cd android && ./gradlew assembleDebug",
+    "ios:sync": "npm run sync && cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.4.4",
+    "@capacitor/app": "^7.1.0",
+    "@capacitor/core": "^7.4.4",
+    "@capacitor/ios": "^7.4.4",
+    "@capacitor/network": "^7.0.2",
+    "@capacitor/push-notifications": "^7.0.3",
+    "@capacitor/splash-screen": "^7.0.3",
+    "@capacitor/status-bar": "^7.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^7.4.4"
+  }
+}

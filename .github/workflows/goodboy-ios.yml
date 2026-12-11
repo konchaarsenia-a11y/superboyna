@@ -1,0 +1,39 @@
+name: Goodboy iOS
+
+# Unsigned archive until Apple Developer secrets exist.
+# Signing secrets (repo Settings → Secrets):
+#   APPLE_TEAM_ID
+#   IOS_DISTRIBUTION_CERT_P12          base64 of the .p12
+#   IOS_DISTRIBUTION_CERT_PASSWORD
+#   IOS_PROVISIONING_PROFILE           base64 of the .mobileprovision
+
+on:
+  workflow_dispatch:
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: goodboy-native/package-lock.json
+      - name: Sync cabinet into the iOS project
+        working-directory: goodboy-native
+        run: |
+          npm ci
+          npm run ios:sync
+      - name: Build unsigned iOS app
+        working-directory: goodboy-native
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/Goodboy.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            archive

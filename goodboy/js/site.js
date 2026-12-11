@@ -51,11 +51,20 @@
     if (!root) return Promise.reject(new Error("no #gb-mount"));
     if (root.getAttribute("data-mounted") === "1") return Promise.resolve(root);
     var url = "cabinet.html?v=" + encodeURIComponent(VER);
+    var cacheKey = "goodboy_cabinet_html_v1";
     return fetch(url, { cache: "no-cache" }).then(function (r) {
       if (!r.ok) throw new Error("cabinet fetch " + r.status);
       return r.text();
     }).then(function (html) {
+      try { localStorage.setItem(cacheKey, html); } catch (eStore) {}
       root.innerHTML = html;
+      root.setAttribute("data-mounted", "1");
+      return root;
+    }).catch(function (err) {
+      var cached = "";
+      try { cached = localStorage.getItem(cacheKey) || ""; } catch (eRead) {}
+      if (!cached) throw err;
+      root.innerHTML = cached;
       root.setAttribute("data-mounted", "1");
       return root;
     });

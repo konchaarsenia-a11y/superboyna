@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">GOOD BOY</string>
+    <string name="title_activity_main">GOOD BOY</string>
+    <string name="package_name">by.goodboy.app</string>
+    <string name="custom_url_scheme">by.goodboy.app</string>
+</resources>

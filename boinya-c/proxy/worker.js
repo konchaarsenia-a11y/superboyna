@@ -1742,7 +1742,7 @@ function isWriteAction_(a) {
     return false;
   }
   // Goodboy writes
-  if (/^(gbMe|gbRegister|gbLogin|gbLinkClient|gbSavePet|gbEnsureSheets|gbTelegramEnter|gbBindTelegram|gbTelegramRegister|gbCabinet|gbCabinetSave|gbCabinetPause|gbCabinetLink|gbCabinetRegister)$/i.test(a)) return true;
+  if (/^(gbMe|gbRegister|gbLogin|gbLinkClient|gbSavePet|gbEnsureSheets|gbTelegramEnter|gbBindTelegram|gbTelegramRegister|gbCabinet|gbCabinetSave|gbCabinetPause|gbCabinetResume|gbCabinetPlan|gbCabinetLink|gbCabinetRegister)$/i.test(a)) return true;
   return /^(save|delete|move|update|finish|cancel|enroll|set|close|pull|materialize|start|stop|ensure|scrub|request|setup|create|add|remove|toggle|mark|send|prepare|register|upsert|sync|notify|compose|repair|restore|undelete|report|log|partner|force|place|submit|apply)/i.test(
     a
   );
@@ -23201,7 +23201,7 @@ async function handleCutover_(a, params, env, ctx) {
         action: a
       });
     }
-    if (/^(gbTelegramEnter|gbBindTelegram|gbTelegramRegister|gbCabinet|gbCabinetSave|gbCabinetPause|gbCabinetLink|gbCabinetRegister)$/i.test(a)) {
+    if (/^(gbTelegramEnter|gbBindTelegram|gbTelegramRegister|gbCabinet|gbCabinetSave|gbCabinetPause|gbCabinetResume|gbCabinetPlan|gbCabinetLink|gbCabinetRegister)$/i.test(a)) {
       let d1K = null;
       try {
         if (env && env.DB) {
@@ -38905,14 +38905,86 @@ function gbTestReadonly_(pack, tid) {
   });
 }
 
+async function gbLoadPlans_(env) {
+  const snap = (await getSnapRaw_(env, "gbSubPlans")) || { items: [] };
+  return Array.isArray(snap.items) ? snap.items : [];
+}
+
+async function gbSavePlans_(env, items) {
+  await putSnap_(env, "gbSubPlans", { status: "success", items: items || [], _d1TouchedAt: Date.now() });
+}
+
+function gbPlanOf_(items, tid) {
+  const id = String(tid || "");
+  for (let i = 0; i < (items || []).length; i++) {
+    if (String(items[i].telegramId || "") === id) return items[i];
+  }
+  return null;
+}
+
+function gbPlanPublic_(plan) {
+  if (!plan) return null;
+  return {
+    status: plan.status || "",
+    ration: plan.ration || "",
+    volume: plan.volume || "",
+    frequency: plan.frequency || "",
+    history: Array.isArray(plan.history) ? plan.history : [],
+    updatedAt: plan.updatedAt || ""
+  };
+}
+
+/** План кабинета: только snap gbSubPlans. Не пишет заказы, CRM и неделю. */
+async function gbMergePlan_(env, tid, patch) {
+  const items = await gbLoadPlans_(env);
+  const prev = gbPlanOf_(items, tid) || { telegramId: String(tid), history: [], status: "active" };
+  const changeId = String((patch && patch.clientChangeId) || "");
+  const hist = Array.isArray(prev.history) ? prev.history : [];
+  if (changeId) {
+    for (let i = 0; i < hist.length; i++) {
+      if (String(hist[i].id) === changeId) return { plan: prev, duplicate: true };
+    }
+  }
+  const next = Object.assign({}, prev);
+  next.telegramId = String(tid);
+  if (patch && patch.status) next.status = String(patch.status);
+  ["ration", "volume", "frequency"].forEach(function (k) {
+    if (patch && patch[k] != null && String(patch[k]).trim()) next[k] = String(patch[k]).trim().slice(0, 80);
+  });
+  if (next.frequency && !/^(weekly|biweekly|monthly)$/.test(next.frequency)) next.frequency = "monthly";
+  if (next.volume && !/^(small|regular|large)$/.test(next.volume)) next.volume = "regular";
+  const at = new Date().toISOString();
+  const id = changeId || "chg_" + Date.now().toString(36);
+  const summary = String((patch && patch.summary) || (patch && patch.op) || "Подписка обновлена").slice(0, 180);
+  next.history = [{ id: id, at: at, op: (patch && patch.op) || "update", summary: summary, sync: "synced" }].concat(hist).slice(0, 30);
+  next.updatedAt = at;
+  let idx = -1;
+  for (let i = 0; i < items.length; i++) {
+    if (String(items[i].telegramId || "") === String(tid)) idx = i;
+  }
+  if (idx >= 0) items[idx] = next;
+  else items.push(next);
+  await gbSavePlans_(env, items);
+  return { plan: next, duplicate: false };
+}
+
+async function gbWithPlan_(env, tid, view) {
+  if (!view || typeof view !== "object") return view;
+  try {
+    const plan = gbPlanOf_(await gbLoadPlans_(env), tid);
+    if (plan) view.plan = gbPlanPublic_(plan);
+  } catch (ePlan) {}
+  return view;
+}
+
 async function gbBuildCabinet_(env, pack, tid) {
   const testView = gbTestReadonly_(pack, tid);
-  if (testView) return testView;
+  if (testView) return gbWithPlan_(env, tid, testView);
   const link = gbLinkOf_(pack, tid);
   const subs = await gbSubs_(env);
   const sub = gbSubForLink_(subs, link);
   if (!link || !sub) {
-    return { status: "success", linked: false, deliveries: [], confirmMoves: false };
+    return gbWithPlan_(env, tid, { status: "success", linked: false, deliveries: [], confirmMoves: false });
   }
   const mk = normalizeMatchKey_(sub.matchKey || link.matchKey || sub.nick || "");
   const client = await gbClientRow_(env, mk);
@@ -38940,7 +39012,7 @@ async function gbBuildCabinet_(env, pack, tid) {
   const meta = parseMeta_(latest.meta_json);
   const pair = dogPair_(Array.isArray(storedDogs) ? storedDogs : [], meta.dogNames || sub.dogNames || null, pets);
   const parts = parseAddress_((latest && latest.address) || sub.address || (client && client.address) || "");
-  return clientCabinetView_({
+  return gbWithPlan_(env, tid, clientCabinetView_({
     status: "success",
     linked: true,
     nick: sub.nick || link.clientNick || "",
@@ -38958,7 +39030,7 @@ async function gbBuildCabinet_(env, pack, tid) {
     deliveries: deliveries,
     confirmMoves: false,
     link: link
-  });
+  }));
 }
 
 function gbConfirmOnly_(params, env) {
@@ -39098,6 +39170,29 @@ async function handleGbCabinet_(action, params, env) {
     }
     return gbBindExactHit_(env, pack, actor, found.hits[0], phone, nick, (params && params.name) || "");
   }
+  if (/^gbCabinetPlan$/i.test(a)) {
+    const op = String((params && params.op) || "update");
+    if (!/^(update|pause|resume|cancel)$/.test(op)) return { status: "error", message: "bad_op" };
+    const status = op === "cancel" ? "cancelled" : op === "pause" ? "paused" : op === "resume" ? "active" : String((params && params.status) || "");
+    const merged = await gbMergePlan_(env, actor.tid, {
+      op: op,
+      status: status,
+      ration: params && params.ration,
+      volume: params && params.volume,
+      frequency: params && params.frequency,
+      summary: params && params.summary,
+      clientChangeId: params && params.clientChangeId
+    });
+    if (!merged.duplicate && params && params.frequency) {
+      try {
+        await gbStaffNotify_(env, "Кабинет: " + String(actor.tid) + "\nЧастота: " + String(params.frequency) + (params.summary ? "\n" + String(params.summary) : "") + "\nЗаказы не менялись");
+      } catch (eFreq) {}
+    }
+    const planned = await gbBuildCabinet_(env, pack, actor.tid);
+    planned.writesOrders = false;
+    planned.cancelled = op === "cancel";
+    return planned;
+  }
   const link = gbLinkOf_(pack, actor.tid);
   if (cabinetTestLink_(link)) {
     const view = gbTestReadonly_(pack, actor.tid);
@@ -39112,6 +39207,40 @@ async function handleGbCabinet_(action, params, env) {
   const mk = normalizeMatchKey_(sub.matchKey || link.matchKey || sub.nick || "");
   const nick = sub.nick || link.clientNick || "";
   const today = todayIsoMinskD1_();
+  if (/^gbCabinetResume$/i.test(a)) {
+    const fromSheet = String(sub.sheet || "АФК");
+    if (fromSheet.toUpperCase() === "ПП" || fromSheet.toUpperCase() === "PP") {
+      await gbMergePlan_(env, actor.tid, { op: "resume", status: "active", summary: "Подписка снова активна", clientChangeId: params && params.clientChangeId });
+      const same = await gbBuildCabinet_(env, pack, actor.tid);
+      same.resumed = true;
+      same.writesOrders = false;
+      return same;
+    }
+    const backup = await gbBackupClient_(env, mk, nick);
+    const moved = await upsertSubscription_({
+      action: "moveSubscription",
+      nick: nick,
+      label: sub.label || nick,
+      subId: sub.subId || "",
+      fromSheet: fromSheet,
+      toSheet: "ПП",
+      sheet: fromSheet
+    }, env);
+    if (!moved || moved.status !== "success") {
+      await gbRestoreClient_(env, backup);
+      return { status: "error", message: (moved && moved.message) || "не удалось вернуть в ПП", backup: backup.key };
+    }
+    await gbMergePlan_(env, actor.tid, { op: "resume", status: "active", summary: "Подписка снова активна", clientChangeId: params && params.clientChangeId });
+    try {
+      const who = nick + (sub.publicId ? " (" + sub.publicId + ")" : "");
+      await gbStaffNotify_(env, "Кабинет: " + who + "\nВозобновление\nБыло: лист " + fromSheet + "\nСтало: лист ПП\nНовые заказы не создавались");
+    } catch (eRes) {}
+    const view = await gbBuildCabinet_(env, await gbLoadPack_(env), actor.tid);
+    view.resumed = true;
+    view.backup = backup.key;
+    view.writesOrders = false;
+    return view;
+  }
   if (/^gbCabinetPause$/i.test(a)) {
     const orders = await gbOrderRows_(env, mk, nick);
     const plan = pausePlan_(today, orders.map(function (r) {
@@ -39156,6 +39285,7 @@ async function handleGbCabinet_(action, params, env) {
     if (!check.ok) return { status: "error", message: check.message, backup: backup.key };
     const who = nick + (sub.publicId ? " (" + sub.publicId + ")" : "");
     await gbStaffNotify_(env, "Кабинет: " + who + "\nПауза\nБыло: " + (removed.length ? removed.join(", ") : "будущих заказов нет") + ", лист " + (sub.sheet || "") + "\nСтало: " + (removed.length ? "заказы сняты, " : "") + "лист АФК");
+    await gbMergePlan_(env, actor.tid, { op: "pause", status: "paused", summary: "Пауза подписки", clientChangeId: params && params.clientChangeId });
     const view = await gbBuildCabinet_(env, pack, actor.tid);
     view.paused = true;
     view.backup = backup.key;

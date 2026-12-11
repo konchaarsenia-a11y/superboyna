@@ -1,0 +1,46 @@
+name: Goodboy Android debug APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "goodboy-native/**"
+      - "goodboy/app.html"
+      - "goodboy/cabinet.html"
+      - "goodboy/js/**"
+      - "goodboy/css/goodboy.css"
+      - "goodboy/css/site.css"
+      - ".github/workflows/goodboy-android.yml"
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: goodboy-native/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - name: Install and sync the cabinet into the app
+        working-directory: goodboy-native
+        run: |
+          npm ci
+          npm run sync
+          cp native-config/google-services.json android/app/google-services.json
+          npx cap sync android
+      - name: Build debug APK
+        working-directory: goodboy-native/android
+        run: ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goodboy-debug-apk
+          path: goodboy-native/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
