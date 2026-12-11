@@ -162,6 +162,12 @@
         });
       }
     }).catch(function (err) {
+      var offline = (global.GBOffline && !global.GBOffline.isOnline()) || String(err && err.message || "") === "offline";
+      if (offline && (GBStore.get().cabinet || GBStore.get().user)) {
+        GBUI.toast("Нет сети · показаны сохранённые данные");
+        GBUI.render();
+        return;
+      }
       GBStore.set({ bootError: String(err && err.message || err) });
       GBUI.toast("Не удалось загрузить кабинет");
     });
@@ -233,16 +239,87 @@
     }).filter(Boolean);
   }
 
+  function choiceValue(group) {
+    var on = document.querySelector(".sub-chip.is-on[data-sub-choice=\"" + group + "\"]");
+    return on ? (on.getAttribute("data-value") || "") : "";
+  }
+
+  function optimisticPlan(payload) {
+    var st = GBStore.get();
+    var cab = Object.assign({}, st.cabinet || {});
+    var plan = Object.assign({ history: [] }, cab.plan || {});
+    if (payload.action === "gbCabinetPause" || payload.op === "pause") plan.status = "paused";
+    if (payload.action === "gbCabinetResume" || payload.op === "resume") plan.status = "active";
+    if (payload.op === "cancel") plan.status = "cancelled";
+    if (payload.ration) plan.ration = payload.ration;
+    if (payload.volume) plan.volume = payload.volume;
+    if (payload.frequency) plan.frequency = payload.frequency;
+    plan.history = [{
+      id: payload.clientChangeId || ("local_" + Date.now()),
+      at: new Date().toISOString(),
+      summary: payload.summary || "Изменение подписки",
+      sync: "pending"
+    }].concat(plan.history || []).slice(0, 30);
+    cab.plan = plan;
+    cab.syncState = "pending";
+    if (payload.newDate) {
+      var deliveries = (cab.deliveries || []).slice();
+      if (deliveries[0]) deliveries[0] = Object.assign({}, deliveries[0], { date: payload.newDate });
+      cab.deliveries = deliveries;
+    }
+    if (payload.street) {
+      cab.address = Object.assign({}, cab.address || {}, {
+        street: payload.street,
+        entrance: payload.entrance || "",
+        doorCode: payload.doorCode || "",
+        floor: payload.floor || "",
+        flat: payload.flat || "",
+        line: payload.street
+      });
+    }
+    GBStore.set({ cabinet: cab, subView: "home" });
+    if (global.GBUI) GBUI.render();
+  }
+
+  function sendCabinet(body) {
+    var payload = cabinetAuth(body);
+    if (!payload.clientChangeId) payload.clientChangeId = "chg_" + Date.now().toString(36);
+    if (global.GBOffline && !global.GBOffline.isOnline()) {
+      global.GBOffline.enqueue(payload);
+      optimisticPlan(payload);
+      GBUI.toast("Нет сети · ожидает отправки");
+      return Promise.resolve({ status: "queued" });
+    }
+    return GBApi.postJson(payload).then(function (res) {
+      return res;
+    }).catch(function () {
+      if (global.GBOffline) {
+        global.GBOffline.enqueue(payload);
+        optimisticPlan(payload);
+        GBUI.toast("Нет сети · ожидает отправки");
+        return { status: "queued" };
+      }
+      return { status: "error", message: "Нет сети" };
+    });
+  }
+
   function saveCabinetOrder(extra) {
     var basket = parseBasketLines((document.getElementById("orderBasket") || {}).value || "");
-    var body = cabinetAuth(Object.assign({
+    var body = Object.assign({
       action: "gbCabinetSave",
       orderId: (document.getElementById("orderId") || {}).value || "",
       newDate: (document.getElementById("orderDate") || {}).value || "",
       basketJson: JSON.stringify(basket),
-      confirmOnly: (document.getElementById("confirmOnly") || {}).checked ? "1" : "0"
-    }, extra || {}));
-    return GBApi.postJson(body).then(function (res) {
+      confirmOnly: (document.getElementById("confirmOnly") || {}).checked ? "1" : "0",
+      street: (document.getElementById("addrStreet") || {}).value || "",
+      entrance: (document.getElementById("addrEntrance") || {}).value || "",
+      doorCode: (document.getElementById("addrDoor") || {}).value || "",
+      floor: (document.getElementById("addrFloor") || {}).value || "",
+      flat: (document.getElementById("addrFlat") || {}).value || "",
+      summary: "Состав и доставка обновлены"
+    }, extra || {});
+    return sendCabinet(body).then(function (res) {
+      if (!res || res.status === "queued") return;
       if (res && res.status === "warn") {
         GBStore.set({ stockWarn: res.message || "" });
         GBUI.render();
@@ -673,14 +750,71 @@
         return;
       }
       if (e.target.id === "pauseSub" || e.target.closest("#pauseSub")) {
-        GBApi.postJson(cabinetAuth({ action: "gbCabinetPause" })).then(function (res) {
-          if (!res || res.status !== "success") {
-            GBUI.toast((res && res.message) || "Пауза не записалась");
+        sendCabinet({ action: "gbCabinetPause", op: "pause", summary: "Пауза подписки" }).then(function (res) {
+          if (!res || res.status === "queued") return;
+          if (res.status !== "success") {
+            GBUI.toast(res.message || "Пауза не записалась");
             return;
           }
           applyCabinet(res);
           GBUI.toast("Пауза записана");
         });
+        return;
+      }
+      if (e.target.id === "resumeSub" || e.target.closest("#resumeSub")) {
+        sendCabinet({ action: "gbCabinetResume", op: "resume", summary: "Подписка снова активна" }).then(function (res) {
+          if (!res || res.status === "queued") return;
+          if (res.status !== "success") {
+            GBUI.toast(res.message || "Не удалось возобновить");
+            return;
+          }
+          applyCabinet(res);
+          GBUI.toast("Подписка снова активна");
+        });
+        return;
+      }
+      if (e.target.id === "cancelSub" || e.target.closest("#cancelSub")) {
+        if (!global.confirm("Отменить подписку? Будущие доставки снимутся.")) return;
+        var sheet = String((GBStore.get().cabinet && GBStore.get().cabinet.sheet) || "").toUpperCase();
+        var chain = (sheet === "АФК" || sheet === "AFK")
+          ? Promise.resolve({ status: "success" })
+          : sendCabinet({ action: "gbCabinetPause", op: "pause", summary: "Пауза перед отменой" });
+        chain.then(function (res) {
+          if (res && res.status === "success") applyCabinet(res);
+          return sendCabinet({ action: "gbCabinetPlan", op: "cancel", summary: "Подписка отменена" });
+        }).then(function (res) {
+          if (!res || res.status === "queued") return;
+          if (res.status !== "success") {
+            GBUI.toast(res.message || "Отмена не записалась");
+            return;
+          }
+          applyCabinet(res);
+          GBUI.toast("Подписка отменена");
+        });
+        return;
+      }
+      if (e.target.id === "subEdit" || e.target.closest("#subEdit")) {
+        GBStore.set({ subView: "edit" });
+        GBUI.render();
+        return;
+      }
+      if (e.target.id === "subBack" || e.target.closest("#subBack")) {
+        GBStore.set({ subView: "home" });
+        GBUI.render();
+        return;
+      }
+      var chip = e.target.closest("[data-sub-choice]");
+      if (chip) {
+        var group = chip.getAttribute("data-sub-choice");
+        document.querySelectorAll("[data-sub-choice=\"" + group + "\"]").forEach(function (btn) {
+          btn.classList.toggle("is-on", btn === chip);
+        });
+        if (group === "ration" || group === "volume") {
+          var area = document.getElementById("orderBasket");
+          var names = GBUI.rationPreset(choiceValue("ration") || "Сушёное ассорти");
+          var grams = GBUI.volumeGrams(choiceValue("volume") || "regular");
+          if (area) area.value = names.map(function (name) { return name + " " + grams + " г"; }).join("\n");
+        }
         return;
       }
       if (e.target.id === "keepMissing" || e.target.closest("#keepMissing")) {
@@ -693,24 +827,25 @@
       if (e.target && e.target.id === "linkForm") linkByPhone(e);
       if (e.target && e.target.id === "orderForm") {
         e.preventDefault();
-        saveCabinetOrder();
-      }
-      if (e.target && e.target.id === "addrForm") {
-        e.preventDefault();
-        GBApi.postJson(cabinetAuth({
-          action: "gbCabinetSave",
-          street: (document.getElementById("addrStreet") || {}).value || "",
-          entrance: (document.getElementById("addrEntrance") || {}).value || "",
-          doorCode: (document.getElementById("addrDoor") || {}).value || "",
-          floor: (document.getElementById("addrFloor") || {}).value || "",
-          flat: (document.getElementById("addrFlat") || {}).value || ""
-        })).then(function (res) {
-          if (!res || res.status !== "success") {
-            GBUI.toast((res && res.message) || "Адрес не записался");
-            return;
+        var ration = choiceValue("ration");
+        var volume = choiceValue("volume") || "regular";
+        var frequency = choiceValue("frequency") || "monthly";
+        saveCabinetOrder().then(function () {
+          return sendCabinet({
+            action: "gbCabinetPlan",
+            op: "update",
+            ration: ration,
+            volume: volume,
+            frequency: frequency,
+            summary: [ration, volume, frequency].filter(Boolean).join(" · ") || "Подписка обновлена"
+          });
+        }).then(function (res) {
+          if (!res || res.status === "queued") return;
+          if (res.status === "success") {
+            applyCabinet(res);
+            GBStore.set({ subView: "home" });
+            GBUI.render();
           }
-          applyCabinet(res);
-          GBUI.toast("Адрес сохранён");
         });
       }
     });
@@ -724,8 +859,96 @@
     initDelegatedActions();
   }
 
+  function shotMode() {
+    try { return new URLSearchParams(global.location.search).get("gbshot") || ""; } catch (e) { return ""; }
+  }
+
+  function seedShot(mode) {
+    var pending = mode === "offline";
+    GBStore.set({
+      user: { telegramId: "web_shot", name: "Аня", access: "full", phone: "+375291112233" },
+      access: "full",
+      page: "subscription",
+      subView: mode === "edit" ? "edit" : "home",
+      demo: false,
+      pets: [{ id: "pet_shot", name: "Бим", breed: "Корги", weightKg: 12 }],
+      activePetId: "pet_shot",
+      link: { status: "linked", clientNick: "anya" },
+      cabinet: {
+        status: "success",
+        linked: true,
+        nick: "anya",
+        sheet: "ПП",
+        syncState: pending ? "pending" : "",
+        address: { street: "Немига, 5", line: "Минск, ул. Немига, 5", entrance: "2", floor: "4", flat: "12", doorCode: "123" },
+        plan: {
+          status: "active",
+          ration: "Без курицы",
+          volume: "regular",
+          frequency: "monthly",
+          history: [{
+            id: "h1",
+            at: "2026-12-01T10:00:00.000Z",
+            summary: pending ? "Адрес: Минск, ул. Немига, 5" : "Адрес обновлён",
+            sync: pending ? "pending" : "synced"
+          }]
+        },
+        deliveries: [{
+          id: "ord_shot",
+          date: "2026-12-18",
+          nearest: true,
+          type: "подписка",
+          payText: "Списание 17.12 · 48 BYN",
+          address: "Минск, ул. Немига, 5",
+          lines: [
+            { name: "Лёгкое говяжье", grams: 100, unit: "г" },
+            { name: "Рубец", grams: 80, unit: "г" },
+            { name: "Треска сушёная", grams: 60, unit: "г" }
+          ]
+        }, {
+          id: "ord_prev",
+          date: "2026-11-18",
+          type: "подписка",
+          payText: "Оплачено",
+          lines: [{ name: "Лёгкое говяжье", grams: 100, unit: "г" }]
+        }]
+      }
+    });
+    if (pending && global.GBOffline) {
+      GBOffline.seedPending({
+        action: "gbCabinetPlan",
+        op: "update",
+        summary: "Адрес: Минск, ул. Немига, 5",
+        clientChangeId: "shot_queue"
+      });
+    }
+  }
+
+  function handleBack() {
+    var gate = document.getElementById("gate");
+    if (gate && !gate.hidden) {
+      var welcome = document.querySelector(".gate-panel[data-gate-view=\"welcome\"]");
+      if (welcome && welcome.hidden) {
+        setGateView("welcome");
+        return true;
+      }
+      return false;
+    }
+    if (global.GBUI && global.GBUI.handleBack) return !!global.GBUI.handleBack();
+    return false;
+  }
+
   function start() {
     wire();
+    var shot = shotMode();
+    if (shot) {
+      seedShot(shot);
+      showCabinet();
+      GBUI.render();
+      if (global.GBOffline) global.GBOffline.render();
+      return;
+    }
+    if (global.GBOffline) global.GBOffline.boot();
     var st = GBStore.get();
     if (!st.page) GBStore.set({ page: "profile" });
     bootstrap();
@@ -735,6 +958,7 @@
     start: start,
     bootstrap: bootstrap,
     showGate: showGate,
-    logout: doLogout
+    logout: doLogout,
+    handleBack: handleBack
   };
 })(window);

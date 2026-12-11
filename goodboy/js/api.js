@@ -86,6 +86,12 @@
   }
 
   function postJson(payload) {
+    if (global.GBOffline && !global.GBOffline.isOnline()) {
+      return Promise.reject(new Error("offline"));
+    }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      return Promise.reject(new Error("offline"));
+    }
     if (useDemo()) {
       return global.GBDemoApi.call(payload && payload.action, payload);
     }

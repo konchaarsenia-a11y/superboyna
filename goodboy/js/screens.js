@@ -1,6 +1,7 @@
 (function (global) {
   "use strict";
 
+  var navStack = [];
   var PAGES = ["profile", "map", "subscription", "partners"];
   var TITLES = {
     profile: "Профиль",
@@ -238,6 +239,81 @@
     return name + (grams != null && grams !== "" ? " · " + grams + " " + unit : "");
   }
 
+  var SUB_RATIONS = ["Сушёное ассорти", "Без курицы", "Рыба и рубец"];
+  var SUB_VOLUMES = [
+    { id: "small", label: "Мало" },
+    { id: "regular", label: "Обычно" },
+    { id: "large", label: "Больше" }
+  ];
+  var SUB_FREQS = [
+    { id: "weekly", label: "Раз в неделю" },
+    { id: "biweekly", label: "Раз в 2 недели" },
+    { id: "monthly", label: "Раз в месяц" }
+  ];
+
+  function freqLabel(id) {
+    for (var i = 0; i < SUB_FREQS.length; i++) if (SUB_FREQS[i].id === id) return SUB_FREQS[i].label;
+    return "Раз в месяц";
+  }
+
+  function volumeLabel(id) {
+    if (id === "small") return "Мало · 80 г";
+    if (id === "large") return "Больше · 140 г";
+    return "Обычно · 100 г";
+  }
+
+  function subStatus(cab) {
+    var plan = (cab && cab.plan) || {};
+    var sheet = String((cab && cab.sheet) || "").toUpperCase();
+    if (plan.status === "cancelled") return { id: "cancelled", label: "отменена" };
+    if (plan.status === "paused" || sheet === "АФК" || sheet === "AFK") return { id: "paused", label: "на паузе" };
+    if (cab && (cab.linked || (cab.deliveries && cab.deliveries.length))) return { id: "active", label: "активна" };
+    return { id: "unlinked", label: "не привязана" };
+  }
+
+  function choiceChips(group, items, current) {
+    return "<div class=\"sub-chips\" role=\"group\">" + items.map(function (it) {
+      var id = typeof it === "string" ? it : it.id;
+      var label = typeof it === "string" ? it : it.label;
+      return "<button type=\"button\" class=\"sub-chip" + (current === id ? " is-on" : "") + "\" data-sub-choice=\"" + group + "\" data-value=\"" + esc(id) + "\">" + esc(label) + "</button>";
+    }).join("") + "</div>";
+  }
+
+  function syncBanner() {
+    return "";
+  }
+
+  function renderSubEdit(st, cab, nearest, addr) {
+    var plan = cab.plan || {};
+    var lines = nearest && nearest.lines ? nearest.lines.map(lineText).join("\n") : "";
+    return (
+      "<form id=\"orderForm\" class=\"sub-edit\">" +
+        "<button type=\"button\" class=\"sub-back\" id=\"subBack\">Назад</button>" +
+        "<h2 class=\"sub-title\">Изменить подписку</h2>" +
+        "<p class=\"cabinet-hint\">Рацион и объём попадут в ближайший заказ. Частота сохранится в подписке.</p>" +
+        "<p class=\"sub-label\">Рацион</p>" + choiceChips("ration", SUB_RATIONS, plan.ration || "") +
+        "<p class=\"sub-label\">Объём</p>" + choiceChips("volume", SUB_VOLUMES, plan.volume || "regular") +
+        "<p class=\"sub-label\">Частота</p>" + choiceChips("frequency", SUB_FREQS, plan.frequency || "monthly") +
+        "<input type=\"hidden\" id=\"orderId\" value=\"" + esc((nearest && nearest.id) || "") + "\" />" +
+        "<div class=\"field\"><label for=\"orderBasket\">Состав</label><textarea id=\"orderBasket\" rows=\"4\">" + esc(lines) + "</textarea></div>" +
+        "<div class=\"field\"><label for=\"orderDate\">Дата доставки</label><input id=\"orderDate\" type=\"date\" value=\"" + esc((nearest && nearest.date) || "") + "\" /></div>" +
+        "<div class=\"field\"><label for=\"addrStreet\">Адрес</label><input id=\"addrStreet\" value=\"" + esc(addr.street || "") + "\" /></div>" +
+        "<div class=\"field-row\">" +
+          "<div class=\"field\"><label for=\"addrEntrance\">Подъезд</label><input id=\"addrEntrance\" value=\"" + esc(addr.entrance || "") + "\" /></div>" +
+          "<div class=\"field\"><label for=\"addrDoor\">Домофон</label><input id=\"addrDoor\" value=\"" + esc(addr.doorCode || "") + "\" /></div>" +
+        "</div>" +
+        "<div class=\"field-row\">" +
+          "<div class=\"field\"><label for=\"addrFloor\">Этаж</label><input id=\"addrFloor\" value=\"" + esc(addr.floor || "") + "\" /></div>" +
+          "<div class=\"field\"><label for=\"addrFlat\">Квартира</label><input id=\"addrFlat\" value=\"" + esc(addr.flat || "") + "\" /></div>" +
+        "</div>" +
+        "<label class=\"cabinet-hint\"><input id=\"confirmOnly\" type=\"checkbox\" /> Перенос только после подтверждения</label>" +
+        (st.stockWarn ? "<p class=\"cabinet-hint\">" + esc(st.stockWarn) + "</p><button type=\"button\" class=\"btn btn-ghost\" id=\"keepMissing\">Оставить своё изменение</button>" : "") +
+        "<button type=\"submit\" class=\"btn\">Сохранить изменения</button>" +
+        "<button type=\"button\" class=\"btn btn-danger\" id=\"cancelSub\">Отменить подписку</button>" +
+      "</form>"
+    );
+  }
+
   function renderSubscriptionPage(st) {
     var access = currentAccess(st);
     if (access === "limited" || access === "city") {
@@ -256,77 +332,60 @@
     var nearest = null;
     deliveries.forEach(function (d) { if (d.nearest) nearest = d; });
     if (!nearest && deliveries.length) nearest = deliveries[0];
-    var dogs = (cab.dogs || []).map(function (d) { return d.name; }).filter(Boolean).join(", ");
     var addr = cab.address || {};
-    var cards = deliveries.map(function (d) {
-      var lines = (d.lines || []).map(function (it) { return "<span>" + esc(lineText(it)) + "</span>"; }).join("");
-      return (
-        "<div class=\"ps-card ps-card--rich cabinet-sub-card\">" +
-          "<div class=\"ps-row\"><strong>" + esc(d.date || "Дата") + "</strong><em class=\"ps-badge\">" + esc(d.type || "") + "</em></div>" +
-          (d.pair ? "<span>" + esc(d.pair) + "</span>" : "") +
-          (dogs ? "<span>Собаки: " + esc(dogs) + "</span>" : "") +
-          "<span>" + esc(d.address || addr.line || "") + "</span>" +
-          "<div class=\"ps-list\">" + (lines || "<span>Состав пуст</span>") + "</div>" +
-          (d.payText ? "<strong>" + esc(d.payText) + "</strong>" : "") +
-        "</div>"
-      );
+    var plan = cab.plan || {};
+    var status = subStatus(cab);
+    if ((st.subView || "home") === "edit" && linked) return syncBanner(cab) + renderSubEdit(st, cab, nearest, addr);
+    var lines = nearest && nearest.lines ? nearest.lines.map(function (it) {
+      return "<span>" + esc(lineText(it)) + "</span>";
+    }).join("") : "<span>Состав появится после ближайшего заказа</span>";
+    var orders = deliveries.map(function (d) {
+      return "<li><strong>" + esc(d.date || "Дата") + "</strong><span>" + esc(d.type || "доставка") + (d.nearest ? " · ближайшая" : "") + "</span></li>";
     }).join("");
-    var editLines = nearest && nearest.lines ? nearest.lines.map(lineText).join("\n") : "";
-    var warn = st.stockWarn ? "<p class=\"cabinet-hint\">" + esc(st.stockWarn) + "</p>" : "";
-    var dogBlock = dogCardsHtml(cab.dogs || []);
-    var dogsHtml = dogBlock
-      ? "<div class=\"cabinet-block\"><h3 class=\"cabinet-block-title\">Собаки</h3>" + dogBlock + "</div>"
-      : "";
-    var left = "<div class=\"cabinet-block\">" +
-      "<h3 class=\"cabinet-block-title\">Следующая доставка</h3>" +
-      "<div class=\"cabinet-kv\"><span>Клиент</span><strong>" + esc(cab.nick || (st.link && st.link.clientNick) || "—") + "</strong></div>" +
-      (cards || "<p class=\"cabinet-hint\">" + (linked ? "В этом месяце доставок нет." : "Привяжите клиента по нику или телефону.") + "</p>") +
-      "</div>" +
-      (linked && nearest
-        ? "<div class=\"cabinet-block\"><h3 class=\"cabinet-block-title\">Состав</h3>" + warn +
-            "<form id=\"orderForm\" class=\"cabinet-form\">" +
-              "<input type=\"hidden\" id=\"orderId\" value=\"" + esc(nearest.id || "") + "\" />" +
-              "<div class=\"field\"><label>Состав, строка = название и граммы</label><textarea id=\"orderBasket\" rows=\"4\">" + esc(editLines) + "</textarea></div>" +
-              "<div class=\"field\"><label>Дата</label><input id=\"orderDate\" type=\"date\" value=\"" + esc(nearest.date || "") + "\" /></div>" +
-              "<label class=\"cabinet-hint\"><input id=\"confirmOnly\" type=\"checkbox\" /> Только после подтверждения</label>" +
-              "<button type=\"submit\" class=\"btn\">Сохранить заказ</button>" +
-              (st.stockWarn ? "<button type=\"button\" class=\"btn btn-ghost\" id=\"keepMissing\" style=\"margin-top:8px;\">Оставить своё изменение</button>" : "") +
-            "</form></div>"
-        : "");
-    var right = dogsHtml +
-      (linked && nearest
-        ? "<div class=\"cabinet-block\"><h3 class=\"cabinet-block-title\">Адрес</h3>" +
-            "<form id=\"addrForm\" class=\"cabinet-form\">" +
-              "<div class=\"field\"><label>Улица и дом</label><input id=\"addrStreet\" value=\"" + esc(addr.street || "") + "\" /></div>" +
-              "<div class=\"field-row\">" +
-                "<div class=\"field\"><label>Подъезд</label><input id=\"addrEntrance\" value=\"" + esc(addr.entrance || "") + "\" /></div>" +
-                "<div class=\"field\"><label>Код домофона</label><input id=\"addrDoor\" value=\"" + esc(addr.doorCode || "") + "\" /></div>" +
-              "</div>" +
-              "<div class=\"field-row\">" +
-                "<div class=\"field\"><label>Этаж</label><input id=\"addrFloor\" value=\"" + esc(addr.floor || "") + "\" /></div>" +
-                "<div class=\"field\"><label>Квартира</label><input id=\"addrFlat\" value=\"" + esc(addr.flat || "") + "\" /></div>" +
-              "</div>" +
-              "<button type=\"submit\" class=\"btn\">Сохранить адрес</button>" +
-            "</form></div>"
-        : "") +
-      (linked || (nearest && nearest.payText)
-        ? "<div class=\"cabinet-block\"><h3 class=\"cabinet-block-title\">Оплата</h3>" +
-            (nearest && nearest.payText ? "<p class=\"cabinet-pay\">" + esc(nearest.payText) + "</p>" : "") +
-            (linked
-              ? "<button type=\"button\" class=\"btn btn-ghost\" id=\"pauseSub\">Пауза</button>" +
-                "<p class=\"cabinet-hint\">Будущий заказ снимется, подписка уйдёт в АФК.</p>"
-              : "") +
-          "</div>"
-        : "") +
-      "<div class=\"cabinet-block\">" +
-        "<h3 class=\"cabinet-block-title\">Привязать</h3>" +
-        "<form id=\"linkForm\" class=\"cabinet-form\">" +
-          "<div class=\"field\"><label>Ник</label><input id=\"linkNick\" name=\"nick\" placeholder=\"@nick\" autocomplete=\"off\" /></div>" +
-          "<div class=\"field\"><label>Телефон</label><input id=\"linkPhone\" name=\"phone\" placeholder=\"+375…\" inputmode=\"tel\" autocomplete=\"tel\" /></div>" +
-          "<button type=\"submit\" class=\"btn\">Найти</button>" +
-        "</form>" +
-      "</div>";
-    return deskGrid(left, right);
+    var history = (plan.history || []).map(function (h) {
+      var wait = h.sync === "pending" ? " · ожидает отправки" : "";
+      return "<li><strong>" + esc(h.summary || "Изменение") + wait + "</strong><span>" + esc(String(h.at || "").slice(0, 10)) + "</span></li>";
+    }).join("");
+    var charge = (nearest && nearest.payText) || "Списание в день перед доставкой";
+    var actions = "";
+    if (linked && status.id === "active") {
+      actions = "<button type=\"button\" class=\"btn\" id=\"subEdit\">Изменить подписку</button>" +
+        "<button type=\"button\" class=\"btn btn-ghost\" id=\"pauseSub\">Пауза</button>";
+    } else if (linked && status.id === "paused") {
+      actions = "<button type=\"button\" class=\"btn\" id=\"resumeSub\">Возобновить</button>" +
+        "<button type=\"button\" class=\"btn btn-ghost\" id=\"subEdit\">Изменить</button>" +
+        "<button type=\"button\" class=\"btn btn-danger\" id=\"cancelSub\">Отменить</button>";
+    } else if (linked && status.id === "cancelled") {
+      actions = "<button type=\"button\" class=\"btn\" id=\"resumeSub\">Оформить снова</button>";
+    }
+    return (
+      syncBanner(cab) +
+      "<section class=\"sub-home\">" +
+        "<div class=\"sub-status sub-status--" + status.id + "\"><span>Подписка</span><strong>" + esc(status.label) + "</strong></div>" +
+        "<div class=\"cabinet-kv\"><span>Клиент</span><strong>" + esc(cab.nick || (st.link && st.link.clientNick) || "—") + "</strong></div>" +
+        "<div class=\"cabinet-kv\"><span>Ближайшая доставка</span><strong>" + esc((nearest && nearest.date) || "нет даты") + "</strong></div>" +
+        "<div class=\"cabinet-kv\"><span>Списание</span><strong>" + esc(charge) + "</strong></div>" +
+        "<div class=\"cabinet-kv\"><span>Частота</span><strong>" + esc(freqLabel(plan.frequency || "monthly")) + "</strong></div>" +
+        "<div class=\"cabinet-kv\"><span>Рацион</span><strong>" + esc(plan.ration || "как в заказе") + "</strong></div>" +
+        "<div class=\"cabinet-kv\"><span>Объём</span><strong>" + esc(volumeLabel(plan.volume || "regular")) + "</strong></div>" +
+        "<div class=\"cabinet-kv\"><span>Адрес</span><strong>" + esc(addr.line || addr.street || "—") + "</strong></div>" +
+        "<h3 class=\"cabinet-block-title\">Состав</h3>" +
+        "<div class=\"ps-list\">" + lines + "</div>" +
+        "<div class=\"sub-actions\">" + actions + "</div>" +
+        "<h3 class=\"cabinet-block-title\">Заказы</h3>" +
+        (orders ? "<ul class=\"sub-list\">" + orders + "</ul>" : "<p class=\"cabinet-hint\">Пока нет заказов в этом месяце.</p>") +
+        "<h3 class=\"cabinet-block-title\">История</h3>" +
+        (history ? "<ul class=\"sub-list\">" + history + "</ul>" : "<p class=\"cabinet-hint\">Изменения подписки появятся здесь.</p>") +
+        "<details class=\"sub-link\"" + (linked ? "" : " open") + ">" +
+          "<summary>" + (linked ? "Обновить привязку" : "Привязать заказ") + "</summary>" +
+          "<form id=\"linkForm\" class=\"cabinet-form\">" +
+            "<div class=\"field\"><label>Ник</label><input id=\"linkNick\" name=\"nick\" placeholder=\"@nick\" autocomplete=\"off\" /></div>" +
+            "<div class=\"field\"><label>Телефон</label><input id=\"linkPhone\" name=\"phone\" placeholder=\"+375…\" inputmode=\"tel\" autocomplete=\"tel\" /></div>" +
+            "<button type=\"submit\" class=\"btn\">Найти</button>" +
+          "</form>" +
+        "</details>" +
+      "</section>"
+    );
   }
 
   function renderPartnersPage(st) {
@@ -429,7 +488,13 @@
       name = allow[0] || "map";
     }
     var changed = st.page !== name;
-    global.GBStore.set({ page: name });
+    if (changed && st.page) {
+      navStack.push(st.page);
+      if (navStack.length > 16) navStack.shift();
+    }
+    var patch = { page: name };
+    if (name !== "subscription") patch.subView = "home";
+    global.GBStore.set(patch);
     applyPageState(name);
     if (changed) {
       GBUI.render();
@@ -490,6 +555,26 @@
 
     applyPageState(page);
     if (page === "map" && global.GBMap && global.GBMap.mount) global.GBMap.mount();
+    if (global.GBOffline && global.GBOffline.render) global.GBOffline.render();
+  }
+
+  function handleBack() {
+    var st = global.GBStore.get() || {};
+    if ((st.subView || "home") === "edit" && st.page === "subscription") {
+      global.GBStore.set({ subView: "home" });
+      render();
+      return true;
+    }
+    if (navStack.length) {
+      var prev = navStack.pop();
+      var patch = { page: prev };
+      if (prev !== "subscription") patch.subView = "home";
+      global.GBStore.set(patch);
+      applyPageState(prev);
+      render();
+      return true;
+    }
+    return false;
   }
 
   global.GBUI = {
@@ -497,7 +582,17 @@
     setPage: setPage,
     applyPageState: applyPageState,
     render: render,
+    handleBack: handleBack,
     esc: esc,
-    PAGES: PAGES
+    PAGES: PAGES,
+    volumeGrams: function (id) {
+      if (id === "small") return 80;
+      if (id === "large") return 140;
+      return 100;
+    },
+    rationPreset: function (name) {
+      if (name === "Рыба и рубец") return ["Треска сушёная", "Рубец"];
+      return ["Лёгкое говяжье", "Рубец", "Треска сушёная"];
+    }
   };
 })(window);

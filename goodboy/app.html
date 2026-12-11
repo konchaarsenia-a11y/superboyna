@@ -8,11 +8,20 @@
   <meta name="description" content="Goodboy Telegram Mini App — кабинет питомца в Минске." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/goodboy.css?v=043" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Outfit:wght@500;600;700;800&display=swap" media="print" onload="this.media='all'" />
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
+  <link rel="stylesheet" href="css/goodboy.css?v=044" />
   <link rel="stylesheet" href="css/site.css?v=040" />
   <link rel="icon" href="assets/logo-icon-v3.png?v=040" type="image/png" />
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script>
+    (function () {
+      var s = document.createElement("script");
+      s.src = "https://telegram.org/js/telegram-web-app.js";
+      s.async = true;
+      s.onerror = function () {};
+      document.head.appendChild(s);
+    })();
+  </script>
 </head>
 <body class="is-miniapp mode-app gb-site">
   <script>
@@ -32,19 +41,21 @@
   </script>
   <div id="gb-mount" aria-live="polite"></div>
 
-  <script src="js/config.js?v=043"></script>
+  <script src="js/config.js?v=044"></script>
   <script src="js/demo-api.js?v=040"></script>
-  <script src="js/api.js?v=040"></script>
-  <script src="js/store.js?v=040"></script>
+  <script src="js/api.js?v=044"></script>
+  <script src="js/store.js?v=044"></script>
   <script src="js/auth.js?v=040"></script>
   <script src="js/map.js?v=043"></script>
-  <script src="js/screens.js?v=043"></script>
-  <script src="js/app.js?v=043"></script>
-  <script src="js/site.js?v=043"></script>
+  <script src="js/offline.js?v=044"></script>
+  <script src="js/screens.js?v=044"></script>
+  <script src="js/app.js?v=044"></script>
+  <script src="js/native.js?v=044"></script>
+  <script src="js/site.js?v=044"></script>
   <script>
-    GB_CONFIG.version = "0.4.5";
+    GB_CONFIG.version = "0.5.0";
     GB_CONFIG.allowDemoFallback = false;
-    document.addEventListener("DOMContentLoaded", function () {
+    function startCabinet() {
       try {
         var tg = window.Telegram && Telegram.WebApp;
         var init = tg && tg.initData ? String(tg.initData) : "";
@@ -56,6 +67,23 @@
         }
       } catch (e) {}
       GBSite.boot({ forceMiniapp: true });
+    }
+    document.addEventListener("DOMContentLoaded", function () {
+      var shot = false;
+      try { shot = !!new URLSearchParams(location.search).get("gbshot"); } catch (e0) {}
+      if (shot || navigator.onLine === false || (window.Telegram && Telegram.WebApp && Telegram.WebApp.initData)) {
+        startCabinet();
+        return;
+      }
+      var tries = 0;
+      var timer = setInterval(function () {
+        tries += 1;
+        var ready = window.Telegram && Telegram.WebApp && Telegram.WebApp.initData;
+        if (ready || tries >= 8) {
+          clearInterval(timer);
+          startCabinet();
+        }
+      }, 50);
     });
   </script>
 </body>
