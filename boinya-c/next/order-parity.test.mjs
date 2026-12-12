@@ -174,6 +174,18 @@ test("defer-nick-keep-h1: ник с отложенного не спрашива
   assert.match(clients, /armEdit[\s\S]*deferredClientNick/);
 });
 
+test("copy-compose-btn-h1: dock копирует, дубль cxMsgCopy убран", () => {
+  const clients = fs.readFileSync(path.join(dir, "clients.js"), "utf8");
+  assert.match(clients, /copy-compose-btn-h1/);
+  assert.match(clients, /function copyComposeMsg_/);
+  assert.match(clients, /cl-compose">Копировать сообщение/);
+  assert.doesNotMatch(clients, /Собрать сообщение</);
+  const paintCalc = clients.slice(clients.indexOf("function paintCalc"), clients.indexOf("function paintPick"));
+  assert.doesNotMatch(paintCalc, /id="cxMsgCopy"|data-act="cl-copy"/);
+  assert.match(paintCalc, /data-act="cl-compose">Копировать сообщение/);
+  assert.match(clients, /act === "cl-compose"\) \{ copyComposeMsg_/);
+});
+
 test("две собаки попадают в корзину с полем dog", () => {
   const state = base({
     orderType: "retail",

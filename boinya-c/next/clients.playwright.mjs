@@ -168,7 +168,8 @@ async function main() {
   await shot(a.page, "next-clients-deep.png");
   await a.page.getByRole("button", { name: "Расчёт и подбор" }).click();
   await a.page.getByRole("button", { name: "Расчёт", exact: true }).click();
-  await a.page.getByRole("button", { name: "Собрать сообщение" }).waitFor();
+  // copy-compose-btn-h1
+  await a.page.getByRole("button", { name: "Копировать сообщение" }).waitFor();
   await overflow(a.page, "calc-360");
   await shot(a.page, "next-clients-calc.png");
   await a.page.getByRole("button", { name: "Расчёт и подбор" }).click();

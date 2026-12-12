@@ -1148,9 +1148,9 @@
     if (price.mode === "retail") {
       html += '<button type="button" class="b-btn b-btn--sec" data-act="cl-manual" style="margin-top:8px">Ручной ввод</button>';
     }
+    // copy-compose-btn-h1: текст в #cxMsg; копирование только в dock (без дубля cl-copy рядом)
     if (price.message) {
       html += '<article class="b-card" id="cxMsg" style="margin-top:12px;white-space:pre-wrap">' + esc(price.message) + "</article>";
-      html += '<button type="button" class="b-btn b-btn--sec" id="cxMsgCopy" data-act="cl-copy" style="margin-top:8px">Копировать сообщение</button>';
     }
     var tailEnroll = price.mode === "retail"
       ? '<button type="button" class="b-btn b-btn--sec" data-act="cl-order-open">Внести заказ</button>'
@@ -1162,10 +1162,11 @@
       '<button type="button" class="b-btn b-btn--sec" data-act="cl-defer">В отложенное</button>' +
       tailEnroll
     ) + "</div>";
+    // copy-compose-btn-h1: было «Собрать сообщение» → копирует (compose если пусто)
     if (enroll && price.mode !== "retail") {
-      sh().dock('<div class="nx-actions"><button type="button" class="b-btn b-btn--sec" data-act="cl-compose">Собрать сообщение</button>' +
+      sh().dock('<div class="nx-actions"><button type="button" class="b-btn b-btn--sec" data-act="cl-compose">Копировать сообщение</button>' +
         '<button type="button" class="b-btn b-btn--main" data-act="cl-enroll-go">Внести в лист ПП</button></div>');
-    } else sh().dock('<button type="button" class="b-btn b-btn--main" data-act="cl-compose">Собрать сообщение</button>');
+    } else sh().dock('<button type="button" class="b-btn b-btn--main" data-act="cl-compose">Копировать сообщение</button>');
     sh().main(html);
   }
 
@@ -2011,11 +2012,9 @@
     var box = document.getElementById("cxMsg");
     if (box) {
       box.textContent = text;
-      // calc-cost-tab-h1: в Себес не показываем «Копировать сообщение»
-      if (price.mode === "cost") {
-        var oldCopy = document.getElementById("cxMsgCopy");
-        if (oldCopy) oldCopy.remove();
-      }
+      // copy-compose-btn-h1: дубль cxMsgCopy убран — копирование в dock
+      var oldCopy = document.getElementById("cxMsgCopy");
+      if (oldCopy) oldCopy.remove();
       return;
     }
     var main = document.getElementById("nxMain");
@@ -2029,17 +2028,7 @@
     var tail = document.getElementById("cxCalcTail");
     if (tail && tail.parentNode) tail.parentNode.insertBefore(art, tail);
     else main.appendChild(art);
-    // calc-cost-tab-h1: без кнопки копирования во вкладке Себес
-    if (price.mode !== "cost" && !document.getElementById("cxMsgCopy")) {
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "b-btn b-btn--sec";
-      btn.id = "cxMsgCopy";
-      btn.setAttribute("data-act", "cl-copy");
-      btn.style.marginTop = "8px";
-      btn.textContent = "Копировать сообщение";
-      art.insertAdjacentElement("afterend", btn);
-    }
+    // copy-compose-btn-h1: не вставляем вторую «Копировать» — только dock
   }
 
   // calc-cost-tab-h1: себес без наценки; доставка внутри quoteCostTab_ всегда 9 (N=1)
@@ -2140,6 +2129,17 @@
     price.fact = built.sub;
     price.message = built.message;
     paint();
+  }
+
+  // copy-compose-btn-h1: dock «Копировать» — compose если поле пусто, затем clipboard + toast
+  async function copyComposeMsg_() {
+    var text = String(price.message || "").trim();
+    if (!text) {
+      await compose();
+      text = String(price.message || "").trim();
+    }
+    if (!text) return;
+    await copyMsg(text);
   }
 
   function openAdd() {
@@ -2900,7 +2900,8 @@
     }
     if (act === "cl-ig") { applyIg(); return true; }
     if (act === "cl-ig-clear") { price.ig = ""; paint(); return true; }
-    if (act === "cl-compose") { compose(); return true; }
+    // copy-compose-btn-h1: cl-compose = копирование (с compose при пустом тексте)
+    if (act === "cl-compose") { copyComposeMsg_(); return true; }
     if (act === "cl-copy") { copyMsg(price.message || pick.text); return true; }
     if (act === "cl-defer") {
       if (price.mode === "cost") { sh().toast("В Себес запись не нужна"); return true; } // calc-cost-tab-h1
