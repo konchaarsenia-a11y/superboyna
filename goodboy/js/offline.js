@@ -20,6 +20,7 @@
   }
 
   function count() { return load().length; }
+  function items() { return load(); } /* native-shell: очередь на экране */
   function isOnline() { return !!online; }
 
   function render() {
@@ -134,6 +135,7 @@
     enqueue: enqueue,
     flush: flush,
     count: count,
+    items: items,
     render: render,
     boot: boot,
     seedPending: seedPending

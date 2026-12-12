@@ -240,7 +240,8 @@
   }
 
   function choiceValue(group) {
-    var on = document.querySelector(".sub-chip.is-on[data-sub-choice=\"" + group + "\"]");
+    // native-shell: выбранный чип макета, не только .sub-chip
+    var on = document.querySelector('[data-sub-choice="' + group + '"].is-on');
     return on ? (on.getAttribute("data-value") || "") : "";
   }
 
@@ -803,6 +804,35 @@
         GBUI.render();
         return;
       }
+      // native-shell: очередь, объём, отправка
+      if (e.target.id === "openQueue" || e.target.closest("#openQueue")) {
+        GBStore.set({ subView: "queue", page: "subscription" });
+        GBUI.render();
+        return;
+      }
+      if (e.target.id === "flushQueue" || e.target.closest("#flushQueue")) {
+        if (global.GBOffline && global.GBOffline.isOnline()) global.GBOffline.flush();
+        else GBUI.toast("Нет сети · ожидает отправки");
+        return;
+      }
+      var vol = e.target.closest("[data-vol]");
+      if (vol) {
+        var order = ["small", "regular", "large"];
+        var cur = choiceValue("volume") || "regular";
+        var vi = order.indexOf(cur);
+        if (vi < 0) vi = 1;
+        vi = vol.getAttribute("data-vol") === "plus" ? Math.min(2, vi + 1) : Math.max(0, vi - 1);
+        document.querySelectorAll('[data-sub-choice="volume"]').forEach(function (btn) {
+          btn.classList.toggle("is-on", btn.getAttribute("data-value") === order[vi]);
+        });
+        var areaV = document.getElementById("orderBasket");
+        var namesV = GBUI.rationPreset(choiceValue("ration") || "Говядина + рубец");
+        var gramsV = GBUI.volumeGrams(order[vi]);
+        if (areaV) areaV.value = namesV.map(function (name) { return name + " " + gramsV + " г"; }).join("\n");
+        var volLabel = document.querySelector("[data-vol-label]");
+        if (volLabel && global.GBNativeUI) volLabel.textContent = GBNativeUI.massLabel(namesV.length * gramsV);
+        return;
+      }
       var chip = e.target.closest("[data-sub-choice]");
       if (chip) {
         var group = chip.getAttribute("data-sub-choice");
@@ -865,11 +895,14 @@
 
   function seedShot(mode) {
     var pending = mode === "offline";
+    var next = new Date();
+    next.setDate(next.getDate() + 7);
+    var iso = next.getFullYear() + "-" + String(next.getMonth() + 1).padStart(2, "0") + "-" + String(next.getDate()).padStart(2, "0");
     GBStore.set({
       user: { telegramId: "web_shot", name: "Аня", access: "full", phone: "+375291112233" },
       access: "full",
       page: "subscription",
-      subView: mode === "edit" ? "edit" : "home",
+      subView: mode === "edit" ? "edit" : (mode === "offline" ? "queue" : "home"),
       demo: false,
       pets: [{ id: "pet_shot", name: "Бим", breed: "Корги", weightKg: 12 }],
       activePetId: "pet_shot",
@@ -883,9 +916,9 @@
         address: { street: "Немига, 5", line: "Минск, ул. Немига, 5", entrance: "2", floor: "4", flat: "12", doorCode: "123" },
         plan: {
           status: "active",
-          ration: "Без курицы",
+          ration: "Говядина + рубец",
           volume: "regular",
-          frequency: "monthly",
+          frequency: "biweekly",
           history: [{
             id: "h1",
             at: "2026-12-01T10:00:00.000Z",
@@ -895,7 +928,7 @@
         },
         deliveries: [{
           id: "ord_shot",
-          date: "2026-12-18",
+          date: iso,
           nearest: true,
           type: "подписка",
           payText: "Списание 17.12 · 48 BYN",
@@ -918,8 +951,16 @@
       GBOffline.seedPending({
         action: "gbCabinetPlan",
         op: "update",
-        summary: "Адрес: Минск, ул. Немига, 5",
+        frequency: "weekly",
+        summary: "Раз в неделю",
         clientChangeId: "shot_queue"
+      });
+      GBOffline.enqueue({
+        action: "gbCabinetPlan",
+        op: "update",
+        volume: "large",
+        summary: "3,6 кг",
+        clientChangeId: "shot_queue_2"
       });
     }
   }
