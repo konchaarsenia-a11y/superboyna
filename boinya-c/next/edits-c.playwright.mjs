@@ -204,7 +204,8 @@ async function main() {
       await b.page.getByRole("heading", { name: "Расчёт и подбор" }).waitFor();
       await shot(b.page, "edits-c-6-sheet-" + sfx + ".png");
       await b.page.getByRole("button", { name: "Расчёт", exact: true }).click();
-      await b.page.getByRole("button", { name: "Собрать сообщение" }).waitFor();
+      // copy-compose-btn-h1
+      await b.page.getByRole("button", { name: "Копировать сообщение" }).waitFor();
       await b.page.getByRole("button", { name: "← Назад" }).waitFor();
       await shot(b.page, "edits-c-6-calc-" + sfx + ".png");
       await b.context.close();

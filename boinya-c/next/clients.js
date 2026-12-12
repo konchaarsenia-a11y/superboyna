@@ -23,6 +23,8 @@
   var showSurveyForm = false;
   var enroll = null;
   var editingId = "";
+  /* defer-nick-keep-h1: ник с отложенного — не спрашивать снова при «В отложенное» */
+  var deferredClientNick = "";
   var price = blankPrice();
   var crumbDraft = null;
   var pick = { type: "pp", anketa: "", result: null, text: "", busy: false };
@@ -1146,9 +1148,9 @@
     if (price.mode === "retail") {
       html += '<button type="button" class="b-btn b-btn--sec" data-act="cl-manual" style="margin-top:8px">Ручной ввод</button>';
     }
+    // copy-compose-btn-h1: текст в #cxMsg; копирование только в dock (без дубля cl-copy рядом)
     if (price.message) {
       html += '<article class="b-card" id="cxMsg" style="margin-top:12px;white-space:pre-wrap">' + esc(price.message) + "</article>";
-      html += '<button type="button" class="b-btn b-btn--sec" id="cxMsgCopy" data-act="cl-copy" style="margin-top:8px">Копировать сообщение</button>';
     }
     var tailEnroll = price.mode === "retail"
       ? '<button type="button" class="b-btn b-btn--sec" data-act="cl-order-open">Внести заказ</button>'
@@ -1160,10 +1162,11 @@
       '<button type="button" class="b-btn b-btn--sec" data-act="cl-defer">В отложенное</button>' +
       tailEnroll
     ) + "</div>";
+    // copy-compose-btn-h1: было «Собрать сообщение» → копирует (compose если пусто)
     if (enroll && price.mode !== "retail") {
-      sh().dock('<div class="nx-actions"><button type="button" class="b-btn b-btn--sec" data-act="cl-compose">Собрать сообщение</button>' +
+      sh().dock('<div class="nx-actions"><button type="button" class="b-btn b-btn--sec" data-act="cl-compose">Копировать сообщение</button>' +
         '<button type="button" class="b-btn b-btn--main" data-act="cl-enroll-go">Внести в лист ПП</button></div>');
-    } else sh().dock('<button type="button" class="b-btn b-btn--main" data-act="cl-compose">Собрать сообщение</button>');
+    } else sh().dock('<button type="button" class="b-btn b-btn--main" data-act="cl-compose">Копировать сообщение</button>');
     sh().main(html);
   }
 
@@ -2009,11 +2012,9 @@
     var box = document.getElementById("cxMsg");
     if (box) {
       box.textContent = text;
-      // calc-cost-tab-h1: в Себес не показываем «Копировать сообщение»
-      if (price.mode === "cost") {
-        var oldCopy = document.getElementById("cxMsgCopy");
-        if (oldCopy) oldCopy.remove();
-      }
+      // copy-compose-btn-h1: дубль cxMsgCopy убран — копирование в dock
+      var oldCopy = document.getElementById("cxMsgCopy");
+      if (oldCopy) oldCopy.remove();
       return;
     }
     var main = document.getElementById("nxMain");
@@ -2027,17 +2028,7 @@
     var tail = document.getElementById("cxCalcTail");
     if (tail && tail.parentNode) tail.parentNode.insertBefore(art, tail);
     else main.appendChild(art);
-    // calc-cost-tab-h1: без кнопки копирования во вкладке Себес
-    if (price.mode !== "cost" && !document.getElementById("cxMsgCopy")) {
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "b-btn b-btn--sec";
-      btn.id = "cxMsgCopy";
-      btn.setAttribute("data-act", "cl-copy");
-      btn.style.marginTop = "8px";
-      btn.textContent = "Копировать сообщение";
-      art.insertAdjacentElement("afterend", btn);
-    }
+    // copy-compose-btn-h1: не вставляем вторую «Копировать» — только dock
   }
 
   // calc-cost-tab-h1: себес без наценки; доставка внутри quoteCostTab_ всегда 9 (N=1)
@@ -2138,6 +2129,17 @@
     price.fact = built.sub;
     price.message = built.message;
     paint();
+  }
+
+  // copy-compose-btn-h1: dock «Копировать» — compose если поле пусто, затем clipboard + toast
+  async function copyComposeMsg_() {
+    var text = String(price.message || "").trim();
+    if (!text) {
+      await compose();
+      text = String(price.message || "").trim();
+    }
+    if (!text) return;
+    await copyMsg(text);
   }
 
   function openAdd() {
@@ -2570,8 +2572,11 @@
   }
 
   function armEdit(item) {
-    applyPayload((item && item.payload) || {});
+    var pl = (item && item.payload) || {};
+    applyPayload(pl);
     editingId = (item && item.id) || "";
+    // defer-nick-keep-h1: подставить сохранённый ник, не спрашивать повторно
+    deferredClientNick = String((item && item.clientNick) || pl.clientNick || pl.client || "").trim();
     enroll = null;
     view = "list";
     seg = "calc";
@@ -2895,7 +2900,8 @@
     }
     if (act === "cl-ig") { applyIg(); return true; }
     if (act === "cl-ig-clear") { price.ig = ""; paint(); return true; }
-    if (act === "cl-compose") { compose(); return true; }
+    // copy-compose-btn-h1: cl-compose = копирование (с compose при пустом тексте)
+    if (act === "cl-compose") { copyComposeMsg_(); return true; }
     if (act === "cl-copy") { copyMsg(price.message || pick.text); return true; }
     if (act === "cl-defer") {
       if (price.mode === "cost") { sh().toast("В Себес запись не нужна"); return true; } // calc-cost-tab-h1
@@ -3481,8 +3487,19 @@
     flushClientNotes();
     var list = allItems();
     if (!list.length) { sh().toast("Сначала набери состав"); return; }
-    var nick = await sh().prompt({ title: "Ник клиента", text: "Можно пусто", ok: "Дальше" });
-    if (nick === null) return;
+    // defer-nick-keep-h1: при правке отложенного с ником — не спрашивать снова
+    var nick = String(deferredClientNick || "").trim();
+    if (!(editingId && nick)) {
+      var entered = await sh().prompt({
+        title: "Ник клиента",
+        text: "Можно пусто",
+        ok: "Дальше",
+        value: nick
+      });
+      if (entered === null) return;
+      nick = String(entered || "").trim();
+    }
+    deferredClientNick = nick;
     var id = editingId || ("def_" + Date.now().toString(36));
     var retail = price.mode === "retail"
       ? retailWithPacks_(list)
@@ -3502,7 +3519,9 @@
       scheme: price.scheme,
       fracRates: fracRates(),
       subTotal: price.fact || null,
-      retailTotal: retail.total
+      retailTotal: retail.total,
+      // defer-nick-keep-h1: ник внутри payload — armEdit подставит
+      clientNick: nick
     };
     var title = P().priceModeLabel_(price.mode) + (nick ? " · " + nick : "");
     var res = await api().apiPost({
@@ -3511,11 +3530,12 @@
       id: id,
       mode: price.mode,
       title: title,
-      clientNick: String(nick || "").trim(),
+      clientNick: nick,
       payload: payload
     });
     if (!res || (res.status !== "success" && res.status !== "accepted")) { sh().toast((res && res.message) || "Не сохранилось"); return; }
     editingId = "";
+    deferredClientNick = "";
     sh().toast("В задачах");
   }
 

@@ -99,11 +99,18 @@
     return "retail";
   }
 
-  /** Цена как в sendEntireOrder: БП = 0, розница = поле или прайс, ПП/партнёр = поле или null. */
+  /** Цена как в sendEntireOrder: БП free = 0, БП cost = поле (себес), розница = поле или прайс, ПП/партнёр = поле или null. */
   function orderPriceOf(state, eng) {
     state = state || {};
     var ot = state.orderType || "pp";
-    if (ot === "bp") return 0;
+    // bp-cost-order-h1: БП «по себестоимости» пишет сумму себеса в orderPrice; бесплатный БП по-прежнему 0
+    if (ot === "bp") {
+      var kind = String(state.bpKind || "").trim().toLowerCase();
+      if (kind === "cost" || kind === "paid" || kind === "себес" || kind === "себестоимость") {
+        return numOrNull(state.priceInput) || 0;
+      }
+      return 0;
+    }
     if (ot === "retail") {
       var dog = Number(state.activeDog) === 2 ? 2 : 1;
       var list = (state.baskets && state.baskets[dog]) || state.basket || [];
@@ -347,6 +354,8 @@
     if (state.survey) {
       try { book.survey = JSON.stringify(state.survey); } catch (eSv) {}
     }
+    // bp-cost-order-h1: bpKind на верхнем уровне — rememberBpCardFromOrder_ читает params.bpKind
+    if (ot === "bp" && state.bpKind) book.bpKind = String(state.bpKind || "").trim();
     return book;
   }
 
@@ -862,7 +871,9 @@
     if (String(state.phone || "").trim()) return true;
     if (String(state.postOffice || "").trim()) return true;
     if (String(state.igPaste || "").trim()) return true;
-    if (state.orderType !== "bp") {
+    // bp-cost-order-h1: цена БП-cost тоже признак «форма не пустая»
+    var bpCost = state.orderType === "bp" && /^(cost|paid|себес|себестоимость)$/i.test(String(state.bpKind || "").trim());
+    if (state.orderType !== "bp" || bpCost) {
       var pv = String(state.priceInput == null ? "" : state.priceInput).trim();
       if (pv && pv !== "0") return true;
     }
