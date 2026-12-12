@@ -201,6 +201,7 @@
         "<div class=\"cabinet-kv\"><span>Telegram</span><strong>" + esc(user.username ? "@" + user.username : "—") + "</strong></div>" +
         "<div class=\"cabinet-kv\"><span>Телефон</span><strong>" + esc(user.phone || "не указан") + "</strong></div>" +
         (inBot() ? "" : "<button type=\"button\" class=\"btn btn-ghost\" id=\"gbLogout\" style=\"margin-top:14px;\">Выйти</button>") +
+        (document.body.classList.contains("gb-native") && global.GBNativeUI ? global.GBNativeUI.themeBlock() : "") +
       "</div>"
       )
     );
@@ -325,6 +326,10 @@
           "<button type=\"button\" class=\"btn btn-ghost\" id=\"lockGoLogin\" style=\"margin-top:10px;\">У меня есть подписка — войти</button>" +
         "</div>"
       );
+    }
+    // native-shell: макет только в приложении
+    if (document.body.classList.contains("gb-native") && global.GBNativeUI) {
+      return global.GBNativeUI.subscription(st, esc);
     }
     var cab = st.cabinet || {};
     var linked = !!cab.linked || (st.link && st.link.status === "linked");
@@ -551,16 +556,18 @@
     if (linkPhone && st.user && st.user.phone) linkPhone.value = st.user.phone;
 
     details = document.getElementById("petEditDetails");
-    if (details && detailsOpen) details.open = true;
+    if (details && (detailsOpen || (document.body.classList.contains("gb-native") && st.nativeTab === "pet"))) details.open = true;
 
     applyPageState(page);
     if (page === "map" && global.GBMap && global.GBMap.mount) global.GBMap.mount();
     if (global.GBOffline && global.GBOffline.render) global.GBOffline.render();
+    // native-shell: таб-бар и тема
+    if (global.GBNativeUI && global.GBNativeUI.sync) global.GBNativeUI.sync();
   }
 
   function handleBack() {
     var st = global.GBStore.get() || {};
-    if ((st.subView || "home") === "edit" && st.page === "subscription") {
+    if ((st.subView === "edit" || st.subView === "queue") && st.page === "subscription") {
       global.GBStore.set({ subView: "home" });
       render();
       return true;
