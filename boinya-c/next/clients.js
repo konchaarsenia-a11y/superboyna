@@ -23,6 +23,8 @@
   var showSurveyForm = false;
   var enroll = null;
   var editingId = "";
+  /* defer-nick-keep-h1: ник с отложенного — не спрашивать снова при «В отложенное» */
+  var deferredClientNick = "";
   var price = blankPrice();
   var crumbDraft = null;
   var pick = { type: "pp", anketa: "", result: null, text: "", busy: false };
@@ -2570,8 +2572,11 @@
   }
 
   function armEdit(item) {
-    applyPayload((item && item.payload) || {});
+    var pl = (item && item.payload) || {};
+    applyPayload(pl);
     editingId = (item && item.id) || "";
+    // defer-nick-keep-h1: подставить сохранённый ник, не спрашивать повторно
+    deferredClientNick = String((item && item.clientNick) || pl.clientNick || pl.client || "").trim();
     enroll = null;
     view = "list";
     seg = "calc";
@@ -3481,8 +3486,19 @@
     flushClientNotes();
     var list = allItems();
     if (!list.length) { sh().toast("Сначала набери состав"); return; }
-    var nick = await sh().prompt({ title: "Ник клиента", text: "Можно пусто", ok: "Дальше" });
-    if (nick === null) return;
+    // defer-nick-keep-h1: при правке отложенного с ником — не спрашивать снова
+    var nick = String(deferredClientNick || "").trim();
+    if (!(editingId && nick)) {
+      var entered = await sh().prompt({
+        title: "Ник клиента",
+        text: "Можно пусто",
+        ok: "Дальше",
+        value: nick
+      });
+      if (entered === null) return;
+      nick = String(entered || "").trim();
+    }
+    deferredClientNick = nick;
     var id = editingId || ("def_" + Date.now().toString(36));
     var retail = price.mode === "retail"
       ? retailWithPacks_(list)
@@ -3502,7 +3518,9 @@
       scheme: price.scheme,
       fracRates: fracRates(),
       subTotal: price.fact || null,
-      retailTotal: retail.total
+      retailTotal: retail.total,
+      // defer-nick-keep-h1: ник внутри payload — armEdit подставит
+      clientNick: nick
     };
     var title = P().priceModeLabel_(price.mode) + (nick ? " · " + nick : "");
     var res = await api().apiPost({
@@ -3511,11 +3529,12 @@
       id: id,
       mode: price.mode,
       title: title,
-      clientNick: String(nick || "").trim(),
+      clientNick: nick,
       payload: payload
     });
     if (!res || (res.status !== "success" && res.status !== "accepted")) { sh().toast((res && res.message) || "Не сохранилось"); return; }
     editingId = "";
+    deferredClientNick = "";
     sh().toast("В задачах");
   }
 

@@ -148,6 +148,32 @@ test("saveBooking БП: цена 0 и партнёр", () => {
   assert.equal(book.calendarOnly, "1");
 });
 
+test("bp-cost-order-h1: БП по себесу пишет orderPrice и bpKind", () => {
+  const free = base({ orderType: "bp", bpKind: "free", priceInput: "54", ppPartner: "Лапа", notes: [] });
+  assert.equal(pay.orderPriceOf(free, eng), 0);
+  assert.equal(pay.buildSaveBookingParams(free, eng, "").orderPrice, "0");
+  const cost = base({ orderType: "bp", bpKind: "cost", priceInput: "54.2", ppPartner: "Лапа", notes: [] });
+  assert.equal(pay.orderPriceOf(cost, eng), 54.2);
+  const book = pay.buildSaveBookingParams(cost, eng, "Пятница");
+  assert.equal(book.orderPrice, "54.2");
+  assert.equal(book.bpKind, "cost");
+  assert.equal(book.segment, "БП");
+  const orders = fs.readFileSync(path.join(dir, "orders.js"), "utf8");
+  assert.match(orders, /bp-cost-order-h1/);
+  assert.match(orders, /data-seg="bpcost"|segBtn\("bpcost"/);
+  assert.match(orders, /quoteCostTab_/);
+  assert.match(orders, /scheduleBpCost/);
+});
+
+test("defer-nick-keep-h1: ник с отложенного не спрашивают снова", () => {
+  const clients = fs.readFileSync(path.join(dir, "clients.js"), "utf8");
+  assert.match(clients, /defer-nick-keep-h1/);
+  assert.match(clients, /deferredClientNick/);
+  assert.match(clients, /editingId && nick/);
+  assert.match(clients, /clientNick: nick/);
+  assert.match(clients, /armEdit[\s\S]*deferredClientNick/);
+});
+
 test("две собаки попадают в корзину с полем dog", () => {
   const state = base({
     orderType: "retail",

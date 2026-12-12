@@ -110,7 +110,10 @@
       editOriginalMatchKey: "",
       survey: null,
       deferredId: "",
-      bpWeeks: 1
+      bpWeeks: 1,
+      /* bp-cost-order-h1: free | cost — тот же bpKind, что на карточке Клиенты */
+      bpKind: "free",
+      bpCostManual: false
     };
   }
 
@@ -278,11 +281,87 @@
   }
 
   function syncRetail() {
+    // bp-cost-order-h1: тот же хук, что у розницы — после правки состава
+    scheduleBpCost();
     if (state.orderType !== "retail" || state.retailPriceManual) return;
     var q = pay().retailDisplayed(state, eng());
     state.priceInput = q && q.total != null ? String(q.total) : "";
     // orders-pack2: #16 — параллельно для партнёра без ручной цены
     schedulePartnerPrice();
+  }
+
+  // bp-cost-order-h1: себес БП = quoteCostTab_ (сырьё+recover+9, N=1, без coef); пакеты в форме заказа = 0
+  var bpCostTimer = 0;
+  var bpCostSeq = 0;
+  function bpKindOf_() {
+    var k = String(state.bpKind || "free").trim().toLowerCase();
+    if (k === "cost" || k === "paid" || k === "себес" || k === "себестоимость") return "cost";
+    return "free";
+  }
+  function scheduleBpCost() {
+    if (state.orderType !== "bp" || bpKindOf_() !== "cost") return;
+    if (state.bpCostManual) return;
+    clearTimeout(bpCostTimer);
+    bpCostTimer = setTimeout(function () { syncBpCost(); }, 280);
+  }
+  async function syncBpCost() {
+    if (state.orderType !== "bp") return;
+    if (bpKindOf_() !== "cost") {
+      state.priceInput = "0";
+      patchMoney();
+      return;
+    }
+    if (state.bpCostManual) return;
+    var P = root.BoinyaPrice;
+    if (!P || !P.quoteCostTab_) return;
+    var list = [];
+    (state.baskets[1] || []).forEach(function (it) { list.push(it); });
+    if (state.dogCount >= 2) (state.baskets[2] || []).forEach(function (it) { list.push(it); });
+    if (!list.length) {
+      state.priceInput = "0";
+      patchMoney();
+      return;
+    }
+    var seq = ++bpCostSeq;
+    var slim = list.map(function (it) { return eng().serializeBasketItem_(it); });
+    var scheme = (P.defaultPpSchemeForNewLocal_ && P.defaultPpSchemeForNewLocal_()) || "RAW26";
+    var coef = "2.6";
+    var payload = {
+      action: "calcPrice",
+      mode: "pp",
+      basket: slim,
+      deliveriesN: 1,
+      coef: coef,
+      fullFact: 1,
+      forNew: 1,
+      scheme: scheme,
+      packCounts: JSON.stringify({ u1: 0, u2: 0, u3: 0, up4: 0 })
+    };
+    var res = null;
+    try { res = await api().apiPost(payload); } catch (e0) { res = null; }
+    if (!res || res.status !== "success" || res.empty) {
+      try {
+        res = await api().apiGet({
+          action: "calcPrice",
+          mode: "pp",
+          basket: JSON.stringify(slim),
+          deliveriesN: "1",
+          coef: String(coef),
+          fullFact: "1",
+          forNew: "1",
+          scheme: scheme,
+          packCounts: payload.packCounts,
+          _: String(Date.now())
+        }, { timeoutMs: 25000, cacheTtlMs: 0 });
+      } catch (e1) { res = null; }
+    }
+    if (seq !== bpCostSeq || state.orderType !== "bp" || bpKindOf_() !== "cost" || state.bpCostManual) return;
+    var costSum = res && P.recalcPpCostSum ? P.recalcPpCostSum(res, list) : 0;
+    var quote = P.quoteCostTab_({ costSum: costSum, list: list, packagesByn: 0 });
+    state.priceInput = String(quote && quote.total != null ? quote.total : 0);
+    var priceEl = document.getElementById("priceInput");
+    if (priceEl && document.activeElement !== priceEl) priceEl.value = state.priceInput;
+    patchMoney();
   }
 
   // orders-pack2: #16 — без карточки партнёра считаем как Varka partnerCalcPrice
@@ -322,7 +401,8 @@
   }
 
   function shownMoney() {
-    if (state.orderType === "bp") return 0;
+    // bp-cost-order-h1: бесплатный БП = 0; cost — сумма себеса из priceInput
+    if (state.orderType === "bp" && bpKindOf_() !== "cost") return 0;
     var price = pay().orderPriceOf(state, eng());
     if (price == null) return 0;
     return price;
@@ -544,6 +624,15 @@
     if (state.orderType === "bp") {
       var names = partners.map(function (p) { return String((p && p.name) || p || ""); }).filter(Boolean);
       var legacy = state.ppPartner && names.indexOf(state.ppPartner) < 0 && state.ppPartner !== "Другое";
+      // bp-cost-order-h1: тот же выбор free/cost, что на карточке Клиенты (bpKind)
+      var kindCost = bpKindOf_() === "cost";
+      html += '<p class="b-lbl">Тип БП</p><div class="b-seg">' +
+        segBtn("bpfree", "Бесплатный", !kindCost) +
+        segBtn("bpcost", "По себестоимости", kindCost) + "</div>";
+      if (kindCost) {
+        html += '<p class="b-lbl">Цена БП (себес), BYN</p>' + field("priceInput", state.priceInput, "считается сама", 'inputmode="decimal"');
+        html += '<p class="b-note">Сырьё + recover + доставка 9 (N=1). Цепочка — обычный БП.</p>';
+      }
       // orders-pack2: #14 — вариант «Инстаграм» в «Кто привёл»
       html += '<p class="b-lbl">Кто привёл</p><label class="b-field"><select class="b-field__input" id="ppPartner" data-k="ppPartner">' +
         '<option value="">— точка —</option>' +
@@ -687,7 +776,8 @@
 
   function dock() {
     var total = shownMoney();
-    var label = state.orderType === "bp" ? "0,00 BYN" : money(total) + " BYN";
+    // bp-cost-order-h1: в dock тоже показываем себес для БП-cost
+    var label = (state.orderType === "bp" && bpKindOf_() !== "cost") ? "0,00 BYN" : money(total) + " BYN";
     return '<div class="b-dock__act"><div class="b-sum"><span class="b-sum__k">' + posLabel() + "</span>" +
       '<span class="b-sum__v" id="nxSum">' + esc(label) + "</span></div>" +
       '<div class="nx-actions"><button class="b-btn b-btn--sec" type="button" data-act="defer"' + (saving ? " disabled" : "") + ">На потом</button>" +
@@ -757,11 +847,14 @@
     var sum = document.getElementById("nxSum");
     if (sum) {
       var total = shownMoney();
-      sum.textContent = state.orderType === "bp" ? "0,00 BYN" : money(total) + " BYN";
+      // bp-cost-order-h1: в футере показываем себес для БП-cost
+      sum.textContent = (state.orderType === "bp" && bpKindOf_() !== "cost") ? "0,00 BYN" : money(total) + " BYN";
     }
     var priceEl = document.getElementById("priceInput");
-    if (priceEl && document.activeElement !== priceEl && state.orderType === "retail" && !state.retailPriceManual) {
-      priceEl.value = state.priceInput || "";
+    if (priceEl && document.activeElement !== priceEl) {
+      if (state.orderType === "retail" && !state.retailPriceManual) priceEl.value = state.priceInput || "";
+      // bp-cost-order-h1: автосебес в поле цены, пока не правили вручную
+      if (state.orderType === "bp" && bpKindOf_() === "cost" && !state.bpCostManual) priceEl.value = state.priceInput || "";
     }
     var k = document.querySelector(".b-sum__k");
     if (k) k.textContent = posLabel();
@@ -949,6 +1042,8 @@
       if (state.orderType === "retail") state.retailPriceManual = true;
       // orders-pack2: #16 — ручной ввод цены партнёра перекрывает Varka
       if (state.orderType === "partner") partnerPriceManual = true;
+      // bp-cost-order-h1: ручная правка цены БП-cost не затирается автопересчётом
+      if (state.orderType === "bp" && bpKindOf_() === "cost") state.bpCostManual = true;
       patchLines();
     } else state[k] = node.value;
     if (k !== "pq" && k.indexOf("noteItem") !== 0) persistDraft();
@@ -1224,7 +1319,13 @@
       }
     }
     state.orderType = next;
-    if (next === "bp") state.priceInput = "0";
+    if (next === "bp") {
+      // bp-cost-order-h1: старт с бесплатного; cost пересчитывает себес
+      if (!state.bpKind) state.bpKind = "free";
+      state.bpCostManual = false;
+      if (bpKindOf_() !== "cost") state.priceInput = "0";
+      else scheduleBpCost();
+    }
     if (next === "retail") syncRetail();
     // orders-pack2: #16
     if (next === "partner") { partnerPriceManual = false; schedulePartnerPrice(); }
@@ -1910,9 +2011,10 @@
       return { telegramId: pick, name: name };
     }
     var due = ymdPlus(state.deliveryDate || "", 4);
-    var fresh = root.BoinyaBpWeeks && root.BoinyaBpWeeks.newCardFields ? root.BoinyaBpWeeks.newCardFields() : {
-      status: "БП1", stage: "БП1", surveyKind: "final", bpWeeks: "1"
-    };
+    // bp-cost-order-h1: newCardFields(kind) уже знает free/cost
+    var fresh = root.BoinyaBpWeeks && root.BoinyaBpWeeks.newCardFields
+      ? root.BoinyaBpWeeks.newCardFields(bpKindOf_())
+      : { status: "БП1", stage: "БП1", surveyKind: "final", bpWeeks: "1", bpKind: bpKindOf_() };
     if (!existing) {
       var createBp = await sh().confirm({
         title: "Карточка БП",
@@ -1933,7 +2035,8 @@
         ownerName: ownNew.name,
         subId: "",
         advance: "new",
-        bpWeeks: "1"
+        bpWeeks: "1",
+        bpKind: fresh.bpKind || bpKindOf_()
       };
     }
     var storedOut = root.BoinyaBpWeeks ? root.BoinyaBpWeeks.outcomeOf(existing.bpOutcome) : "";
@@ -2168,7 +2271,10 @@
     }
     var priceShow = pay().orderPriceOf(state, eng());
     var msg = (state.isEdit ? "Обновить заказ " : "Сохранить заказ ") + clientName + "?";
-    if (state.orderType !== "bp" && priceShow != null && !isNaN(Number(priceShow))) msg += "\nЦена: " + Number(priceShow) + " BYN";
+    // bp-cost-order-h1: для БП-cost тоже показываем цену в confirm
+    if ((state.orderType !== "bp" || bpKindOf_() === "cost") && priceShow != null && !isNaN(Number(priceShow))) {
+      msg += "\nЦена: " + Number(priceShow) + " BYN";
+    }
     /* order-address-soft-required-h1: в confirm видно, что поля пустые */
     if (addrSoftMissing.length) msg += "\nНе заполнено: " + addrSoftMissing.join(", ") + " — сохраним так";
     var ok = await sh().confirm({ title: "Сохранить заказ", text: msg, ok: "Сохранить заказ" });
@@ -2694,6 +2800,21 @@
     }
     if (id === "cup0") { state.partnerCouponsEnabled = false; paint(); return true; }
     if (id === "cup1") { state.partnerCouponsEnabled = true; paint(); return true; }
+    // bp-cost-order-h1: переключатель бесплатный / по себестоимости
+    if (id === "bpfree") {
+      state.bpKind = "free";
+      state.bpCostManual = false;
+      state.priceInput = "0";
+      paint();
+      return true;
+    }
+    if (id === "bpcost") {
+      state.bpKind = "cost";
+      state.bpCostManual = false;
+      paint();
+      scheduleBpCost();
+      return true;
+    }
     return false;
   }
 
