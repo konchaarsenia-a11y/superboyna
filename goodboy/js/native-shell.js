@@ -203,7 +203,7 @@
     var link = document.createElement("link");
     link.id = "nsCss";
     link.rel = "stylesheet";
-    link.href = "css/native-shell.css?v=046";
+    link.href = "css/native-shell.css?v=047";
     document.head.appendChild(link);
   }
 
@@ -496,7 +496,8 @@
     return frame("Профиль", "GOOD BOY", "me",
       '<div class="hc"><div><b>' + esc(user.name || "Гость") + "</b><small>" + esc(user.phone || "телефон не указан") + "</small></div></div>" +
       '<div class="lab">Тема</div><div class="fq">' + cell("system", "Системная") + cell("light", "Светлая") + cell("dark", "Тёмная") + "</div>" +
-      (tg ? "" : '<div class="btn d" id="gbLogout" style="margin-top:12px">Выйти</div>'));
+      (tg ? "" : '<div class="btn d" id="gbLogout" style="margin-top:12px">Выйти</div>') +
+      '<div class="mg" style="margin-top:12px"><div class="cx" id="deleteAccount">Удалить аккаунт</div></div>');
   }
 
   function petScreen(st, esc) {
@@ -532,23 +533,25 @@
       '<div id="cabinetPlaceList"></div>');
   }
 
+  function catalogItems() {
+    var list = (global.GB_CONFIG && global.GB_CONFIG.catalog) || [];
+    try {
+      if (list.length) localStorage.setItem("goodboy_catalog_v1", JSON.stringify(list));
+      else list = JSON.parse(localStorage.getItem("goodboy_catalog_v1") || "[]");
+    } catch (e) {}
+    return Array.isArray(list) ? list : [];
+  }
+
   function shopScreen(st, esc) {
     esc = esc || htmlEsc;
-    st = st || {};
-    var pr = st.privilege || {};
-    var code = pr.eligible && pr.code ? pr.code : "••••";
-    var partners = st.partners && st.partners.length ? st.partners : [
-      { name: "VARKA", offer: "Кофейня · для подписчиков" },
-      { name: "Груминг SoftPaw", offer: "−10% по карточке GOOD BOY" },
-      { name: "Pet Walk", offer: "1 прогулка в подарок в месяц" }
-    ];
-    var rows = partners.map(function (p) {
-      return '<div class="hc"><div><b>' + esc(p.name || "Партнёр") + "</b><small>" + esc(p.offer || p.offerText || "") + "</small></div></div>";
+    var rows = catalogItems().map(function (item) {
+      var price = item.price ? esc(item.price) : esc(item.spec || "");
+      var photo = item.photo ? "background-image:url(" + esc(item.photo) + ");background-position:" + esc(item.focus || "50% 50%") : "";
+      return '<a class="hc cat" href="' + esc(item.href || "https://goodboy.by/subscription.html") + '" target="_blank" rel="noopener noreferrer">' +
+        '<div class="th" style="' + photo + '"></div><div><b>' + esc(item.name || "Товар") + "</b><small>" + price + "</small></div></a>";
     }).join("");
     return frame("Магазин", "GOOD BOY", "shop",
-      '<div class="ban"><div><b>' + esc(pr.title || "Скидка VARKA") + "</b><small>" + esc(code) + " · " + esc(pr.offerText || "Для активных подписчиков") + "</small></div></div>" +
-      (pr.eligible ? '<div class="btn d" id="copyPrivilege" style="margin-top:10px">Скопировать код</div>' : "") +
-      '<div class="hh">Партнёры рядом</div><div class="hs">' + rows + "</div>");
+      '<div class="hh" style="margin-top:4px">Лакомства</div><div class="hs">' + (rows || '<div class="hc"><div><b>—</b><small>Каталог пуст</small></div></div>') + "</div>");
   }
 
   function lockScreen(title, text, tab, esc) {
@@ -559,16 +562,21 @@
       '<div class="sendb" id="lockGoLogin" style="margin-top:10px">У меня есть подписка — войти</div>');
   }
 
-  function quote(volume, frequency) {
-    var st = (global.GBStore && global.GBStore.get && global.GBStore.get()) || {};
-    var cab = st.cabinet || {};
-    var near = nearestOf(cab);
-    var baseVol = (cab.plan && cab.plan.volume) || "regular";
-    var kg = { small: 1.2, regular: 2.4, large: 3.6 };
-    var raw = moneyOf(near && near.payText);
-    var base = parseFloat(String(raw).replace(",", ".")) || 0;
-    var price = "";
-    if (base) price = Math.round(base * (kg[volume] || 2.4) / (kg[baseVol] || 2.4)) + " BYN";
+  function priceFromConfig(ration, volume) {
+    var cfg = (global.GB_CONFIG && global.GB_CONFIG.prices) || {};
+    var grid = cfg.grid || {};
+    var row = grid[ration] || grid["Говядина + рубец"] || null;
+    var n = row ? row[volume] : null;
+    if (n == null && cfg.anchor && cfg.anchor.byn) {
+      var kg = { small: 1.2, regular: 2.4, large: 3.6 };
+      var baseVol = cfg.anchor.volume || "regular";
+      n = Math.round(Number(cfg.anchor.byn) * (kg[volume] || 2.4) / (kg[baseVol] || 2.4));
+    }
+    return n ? n + " BYN" : "";
+  }
+
+  function quote(volume, frequency, ration) {
+    var price = priceFromConfig(ration || "Говядина + рубец", volume || "regular");
     return { price: price, note: dailyNote(volume, frequency, price) };
   }
 
@@ -619,6 +627,19 @@
     closeSheet();
   }
 
+  function openDelete(step) {
+    closeSheet();
+    var screen = document.querySelector(".screen");
+    if (!screen) return;
+    var sheet = document.createElement("div");
+    sheet.id = "nsSheet";
+    sheet.className = "sheet";
+    sheet.innerHTML = step === 2
+      ? '<div class="lab">Ещё раз</div><div class="t1" style="font-size:24px">Точно удалить?</div><p class="line">Подписка отменится, данные кабинета удалятся. Это нельзя отменить.</p><div class="mg"><div class="ps" id="nsSheetClose">Оставить</div><div class="cx" id="deleteAccountGo">Да, удалить</div></div>'
+      : '<div class="lab">Аккаунт</div><div class="t1" style="font-size:24px">Удалить аккаунт</div><p class="line">Подписка отменится. Имя, телефон и карточка питомца удалятся из кабинета и с этого устройства.</p><div class="mg"><div class="ps" id="nsSheetClose">Оставить</div><div class="cx" id="deleteAccountNext">Удалить</div></div>';
+    screen.appendChild(sheet);
+  }
+
   function openDelivery(id) {
     closeSheet();
     var st = (global.GBStore && global.GBStore.get && global.GBStore.get()) || {};
@@ -655,6 +676,10 @@
       try { localStorage.setItem(THEME_KEY, theme.getAttribute("data-theme-pref")); } catch (err) {}
       applyTheme();
       if (global.GBUI) global.GBUI.render();
+      return;
+    }
+    if (e.target.closest && e.target.closest("#deleteAccountNext")) {
+      openDelete(2);
       return;
     }
     if (e.target.closest && e.target.closest("#nsSheetClose")) {
@@ -732,6 +757,7 @@
     homeScreen: homeScreen,
     shopScreen: shopScreen,
     lockScreen: lockScreen,
+    openDelete: openDelete,
     quote: quote,
     kgLabel: kgLabel,
     sync: sync,

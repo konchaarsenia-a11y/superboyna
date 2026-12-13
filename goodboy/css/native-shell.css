@@ -203,5 +203,8 @@ body.gb-native .cabinet-place span, body.gb-native .place p, body.gb-native .cab
 body.gb-native .cabinet-place.is-active { background: var(--deep); color: var(--on-deep); }
 body.gb-native .cabinet-place.is-active span { color: var(--on-deep); opacity: .7; }
 body.gb-native .place .btn, body.gb-native .locka { margin-top: 10px; }
+body.gb-native a.cat { height: auto; min-height: 88px; margin-top: 0; text-decoration: none; }
+body.gb-native a.cat .th { width: 64px; height: 64px; background-size: cover; background-repeat: no-repeat; }
+body.gb-native .sheet .line { line-height: 1.35; }
 body.gb-native[data-gb-theme="dark"] .dc.g, body.gb-native[data-gb-theme="dark"] .qd.a { color: var(--gold-ink); }
 body.gb-native[data-gb-theme="dark"] .dc.g b, body.gb-native[data-gb-theme="dark"] .qd.a b { color: #1e2421; }
