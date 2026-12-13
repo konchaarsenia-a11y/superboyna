@@ -261,6 +261,22 @@ cd android && ./gradlew assembleDebug
 
 Debug APK также собирает Action `Goodboy Android debug APK`. iOS: Action `Goodboy iOS` на macOS, архив без подписи, пока нет аккаунта Apple. Дальше — Xcode / Play Console, подпись секретами выше.
 
+### Поставить на свой iPhone
+
+Кабель и бесплатный Apple ID (сборка живёт 7 дней, потом снова Run из Xcode):
+
+1. Mac с Xcode. В папке `goodboy-native`: `npm ci`, затем `npm run sync`, затем `npx cap open ios`.
+2. В Xcode: Signing & Capabilities → Team → личный Apple ID (Personal Team). Bundle id оставить `by.goodboy.app`.
+3. iPhone по кабелю, «Доверять этому компьютеру». Сверху выбрать этот iPhone и нажать Run.
+4. На iPhone: Настройки → Основные → VPN и управление устройством → доверять разработчику. Иконка GOOD BOY открывается с домашнего экрана.
+
+TestFlight — только после Apple Developer Program ($99/год):
+
+1. Зарегистрировать App ID `by.goodboy.app` и приложение в App Store Connect.
+2. В Xcode тот же проект, Team уже платный. Product → Archive.
+3. Distribute App → TestFlight Internal Testing. Сборку увидят тестеры, которых добавили в App Store Connect.
+4. На iPhone приложение TestFlight, принять сборку. Кабель для этого шага не нужен.
+
 Состав, дата, адрес и пауза по-прежнему пишут заказы через уже существующие `gbCabinetSave` / `gbCabinetPause`. Новые действия только в Worker: `gbCabinetResume` (лист АФК → ПП, заказы заново не создаёт) и `gbCabinetPlan` (рацион, объём, частота, отмена — snap `gbSubPlans`, заказы Бойни не трогает). `Code.gs` для этого не менялся.
 
 ## Следующий шаг сборки

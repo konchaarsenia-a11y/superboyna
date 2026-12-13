@@ -245,6 +245,15 @@
     return on ? (on.getAttribute("data-value") || "") : "";
   }
 
+  function paintQuote() {
+    if (!document.body.classList.contains("gb-native") || !global.GBNativeUI || !global.GBNativeUI.quote) return;
+    var q = global.GBNativeUI.quote(choiceValue("volume") || "regular", choiceValue("frequency") || "biweekly");
+    var note = document.querySelector("[data-vol-note]");
+    var em = document.querySelector("#subSave em");
+    if (note) note.textContent = q.note;
+    if (em && q.price) em.textContent = q.price;
+  }
+
   function optimisticPlan(payload) {
     var st = GBStore.get();
     var cab = Object.assign({}, st.cabinet || {});
@@ -830,14 +839,19 @@
         var gramsV = GBUI.volumeGrams(order[vi]);
         if (areaV) areaV.value = namesV.map(function (name) { return name + " " + gramsV + " г"; }).join("\n");
         var volLabel = document.querySelector("[data-vol-label]");
-        if (volLabel && global.GBNativeUI) volLabel.textContent = GBNativeUI.massLabel(namesV.length * gramsV);
+        if (volLabel && global.GBNativeUI) volLabel.textContent = document.body.classList.contains("gb-native") && GBNativeUI.kgLabel ? GBNativeUI.kgLabel(order[vi]) : GBNativeUI.massLabel(namesV.length * gramsV);
+        paintQuote();
         return;
       }
       var chip = e.target.closest("[data-sub-choice]");
       if (chip) {
         var group = chip.getAttribute("data-sub-choice");
         document.querySelectorAll("[data-sub-choice=\"" + group + "\"]").forEach(function (btn) {
-          btn.classList.toggle("is-on", btn === chip);
+          var on = btn === chip;
+          btn.classList.toggle("is-on", on);
+          // native-shell: классы макета
+          btn.classList.toggle("sel", on);
+          btn.classList.toggle("on", on);
         });
         if (group === "ration" || group === "volume") {
           var area = document.getElementById("orderBasket");
@@ -845,6 +859,7 @@
           var grams = GBUI.volumeGrams(choiceValue("volume") || "regular");
           if (area) area.value = names.map(function (name) { return name + " " + grams + " г"; }).join("\n");
         }
+        if (group === "frequency") paintQuote();
         return;
       }
       if (e.target.id === "keepMissing" || e.target.closest("#keepMissing")) {
@@ -895,16 +910,14 @@
 
   function seedShot(mode) {
     var pending = mode === "offline";
-    var next = new Date();
-    next.setDate(next.getDate() + 7);
-    var iso = next.getFullYear() + "-" + String(next.getMonth() + 1).padStart(2, "0") + "-" + String(next.getDate()).padStart(2, "0");
+    var iso = "2026-12-18";
     GBStore.set({
       user: { telegramId: "web_shot", name: "Аня", access: "full", phone: "+375291112233" },
       access: "full",
       page: "subscription",
       subView: mode === "edit" ? "edit" : (mode === "offline" ? "queue" : "home"),
       demo: false,
-      pets: [{ id: "pet_shot", name: "Бим", breed: "Корги", weightKg: 12 }],
+      pets: [{ id: "pet_shot", name: "Бадди", breed: "Корги", weightKg: 12 }],
       activePetId: "pet_shot",
       link: { status: "linked", clientNick: "anya" },
       cabinet: {
@@ -913,7 +926,8 @@
         nick: "anya",
         sheet: "ПП",
         syncState: pending ? "pending" : "",
-        address: { street: "Немига, 5", line: "Минск, ул. Немига, 5", entrance: "2", floor: "4", flat: "12", doorCode: "123" },
+        cardMask: "•• 4417",
+        address: { street: "Минск, Немига, 5", line: "Минск, Немига, 5", entrance: "2", floor: "4", flat: "12", doorCode: "123" },
         plan: {
           status: "active",
           ration: "Говядина + рубец",
@@ -927,23 +941,38 @@
           }]
         },
         deliveries: [{
+          id: "ord_d1",
+          date: "2026-12-04",
+          type: "подписка",
+          payText: "96 BYN",
+          address: "Минск, Немига, 5",
+          lines: [{ name: "Говядина + рубец", grams: 2400, unit: "г" }]
+        }, {
+          id: "ord_d2",
+          date: "2026-11-20",
+          type: "подписка",
+          payText: "96 BYN",
+          address: "Минск, Немига, 5",
+          lines: [{ name: "Говядина + рубец", grams: 2400, unit: "г" }]
+        }, {
+          id: "ord_d3",
+          date: "2026-11-06",
+          type: "подписка",
+          payText: "96 BYN",
+          address: "Минск, Немига, 5",
+          lines: [{ name: "Без курицы", grams: 2400, unit: "г" }]
+        }, {
           id: "ord_shot",
           date: iso,
           nearest: true,
           type: "подписка",
-          payText: "Списание 17.12 · 48 BYN",
-          address: "Минск, ул. Немига, 5",
+          payText: "96 BYN",
+          address: "Минск, Немига, 5",
           lines: [
             { name: "Лёгкое говяжье", grams: 100, unit: "г" },
             { name: "Рубец", grams: 80, unit: "г" },
             { name: "Треска сушёная", grams: 60, unit: "г" }
           ]
-        }, {
-          id: "ord_prev",
-          date: "2026-11-18",
-          type: "подписка",
-          payText: "Оплачено",
-          lines: [{ name: "Лёгкое говяжье", grams: 100, unit: "г" }]
         }]
       }
     });
@@ -953,6 +982,7 @@
         op: "update",
         frequency: "weekly",
         summary: "Раз в неделю",
+        previous: "каждые 2 недели",
         clientChangeId: "shot_queue"
       });
       GBOffline.enqueue({
@@ -960,6 +990,7 @@
         op: "update",
         volume: "large",
         summary: "3,6 кг",
+        previous: "2,4 кг · +42 BYN",
         clientChangeId: "shot_queue_2"
       });
     }
