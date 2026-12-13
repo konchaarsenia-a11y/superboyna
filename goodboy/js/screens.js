@@ -116,6 +116,11 @@
   }
 
   function renderProfilePage(st, pet) {
+    // native-shell: переключатель темы в каркасе макета
+    if (document.body.classList.contains("gb-native") && global.GBNativeUI) {
+      if (st.nativeTab === "pet" && global.GBNativeUI.petScreen) return global.GBNativeUI.petScreen(st, esc);
+      if (global.GBNativeUI.profileScreen) return global.GBNativeUI.profileScreen(st, esc);
+    }
     var hasPet = !!pet;
     var p = hasPet ? pet : DEMO_PET;
     var access = currentAccess(st);
@@ -208,6 +213,9 @@
   }
 
   function renderMapPage(st) {
+    if (document.body.classList.contains("gb-native") && global.GBNativeUI && global.GBNativeUI.homeScreen) {
+      return global.GBNativeUI.homeScreen(st, esc);
+    }
     var access = currentAccess(st);
     var filter = st.mapFilter || "all";
     var cityBar = access === "city" && !inBot()
@@ -318,6 +326,9 @@
   function renderSubscriptionPage(st) {
     var access = currentAccess(st);
     if (access === "limited" || access === "city") {
+      if (document.body.classList.contains("gb-native") && global.GBNativeUI && global.GBNativeUI.lockScreen) {
+        return global.GBNativeUI.lockScreen("Подписка", "Доставка и состав набора доступны после оформления подписки.", "sub", esc);
+      }
       return (
         "<div class=\"cabinet-lock\">" +
           "<h2>Подписка</h2>" +
@@ -396,6 +407,9 @@
   function renderPartnersPage(st) {
     var access = currentAccess(st);
     if (access === "limited" || access === "city") {
+      if (document.body.classList.contains("gb-native") && global.GBNativeUI && global.GBNativeUI.lockScreen) {
+        return global.GBNativeUI.lockScreen("Магазин", "Скидки партнёров открываются с активной подпиской.", "shop", esc);
+      }
       return (
         "<div class=\"cabinet-lock\">" +
           "<h2>Партнёры</h2>" +
@@ -403,6 +417,9 @@
           "<a class=\"btn\" href=\"try.html\">Хочу попробовать</a>" +
         "</div>"
       );
+    }
+    if (document.body.classList.contains("gb-native") && global.GBNativeUI && global.GBNativeUI.shopScreen) {
+      return global.GBNativeUI.shopScreen(st, esc);
     }
     var pr = st.privilege || {};
     var partners = st.partners || [];
