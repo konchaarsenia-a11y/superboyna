@@ -247,7 +247,7 @@
 
   function paintQuote() {
     if (!document.body.classList.contains("gb-native") || !global.GBNativeUI || !global.GBNativeUI.quote) return;
-    var q = global.GBNativeUI.quote(choiceValue("volume") || "regular", choiceValue("frequency") || "biweekly");
+    var q = global.GBNativeUI.quote(choiceValue("volume") || "regular", choiceValue("frequency") || "biweekly", choiceValue("ration"));
     var note = document.querySelector("[data-vol-note]");
     var em = document.querySelector("#subSave em");
     if (note) note.textContent = q.note;
@@ -524,6 +524,27 @@
     }
   }
 
+  function wipeCabinetCache(keepOutbox) {
+    try { localStorage.removeItem("goodboy_catalog_v1"); } catch (e) {}
+    if (!keepOutbox) {
+      try { localStorage.removeItem("goodboy_outbox_v1"); } catch (e2) {}
+    }
+  }
+
+  function deleteAccount() {
+    var sheet = document.getElementById("nsSheet");
+    if (sheet) sheet.remove();
+    sendCabinet({ action: "gbCabinetDelete", op: "delete", summary: "Аккаунт удалён" }).then(function (res) {
+      if (!res || (res.status !== "success" && res.status !== "queued")) {
+        GBUI.toast((res && res.message) || "Не удалось удалить аккаунт");
+        return;
+      }
+      wipeCabinetCache(res.status === "queued");
+      doLogout({ silent: true });
+      GBUI.toast(res.status === "queued" ? "Удаление отправится, когда появится сеть" : "Аккаунт удалён");
+    });
+  }
+
   function doLogout(opts) {
     opts = opts || {};
     GBAuth.logout();
@@ -755,6 +776,14 @@
         doLogout();
         return;
       }
+      if (e.target.id === "deleteAccount" || e.target.closest("#deleteAccount")) {
+        if (global.GBNativeUI && global.GBNativeUI.openDelete) global.GBNativeUI.openDelete(1);
+        return;
+      }
+      if (e.target.id === "deleteAccountGo" || e.target.closest("#deleteAccountGo")) {
+        deleteAccount();
+        return;
+      }
       if (e.target.id === "lockGoLogin" || e.target.closest("#lockGoLogin")) {
         doLogout({ view: "login", silent: true });
         return;
@@ -859,7 +888,7 @@
           var grams = GBUI.volumeGrams(choiceValue("volume") || "regular");
           if (area) area.value = names.map(function (name) { return name + " " + grams + " г"; }).join("\n");
         }
-        if (group === "frequency") paintQuote();
+        if (group === "frequency" || group === "ration") paintQuote();
         return;
       }
       if (e.target.id === "keepMissing" || e.target.closest("#keepMissing")) {

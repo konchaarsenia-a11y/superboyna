@@ -1742,7 +1742,7 @@ function isWriteAction_(a) {
     return false;
   }
   // Goodboy writes
-  if (/^(gbMe|gbRegister|gbLogin|gbLinkClient|gbSavePet|gbEnsureSheets|gbTelegramEnter|gbBindTelegram|gbTelegramRegister|gbCabinet|gbCabinetSave|gbCabinetPause|gbCabinetResume|gbCabinetPlan|gbCabinetLink|gbCabinetRegister)$/i.test(a)) return true;
+  if (/^(gbMe|gbRegister|gbLogin|gbLinkClient|gbSavePet|gbEnsureSheets|gbTelegramEnter|gbBindTelegram|gbTelegramRegister|gbCabinet|gbCabinetSave|gbCabinetPause|gbCabinetResume|gbCabinetPlan|gbCabinetLink|gbCabinetRegister|gbCabinetDelete)$/i.test(a)) return true;
   return /^(save|delete|move|update|finish|cancel|enroll|set|close|pull|materialize|start|stop|ensure|scrub|request|setup|create|add|remove|toggle|mark|send|prepare|register|upsert|sync|notify|compose|repair|restore|undelete|report|log|partner|force|place|submit|apply)/i.test(
     a
   );
@@ -23201,7 +23201,7 @@ async function handleCutover_(a, params, env, ctx) {
         action: a
       });
     }
-    if (/^(gbTelegramEnter|gbBindTelegram|gbTelegramRegister|gbCabinet|gbCabinetSave|gbCabinetPause|gbCabinetResume|gbCabinetPlan|gbCabinetLink|gbCabinetRegister)$/i.test(a)) {
+    if (/^(gbTelegramEnter|gbBindTelegram|gbTelegramRegister|gbCabinet|gbCabinetSave|gbCabinetPause|gbCabinetResume|gbCabinetPlan|gbCabinetLink|gbCabinetRegister|gbCabinetDelete)$/i.test(a)) {
       let d1K = null;
       try {
         if (env && env.DB) {
@@ -39104,11 +39104,41 @@ async function gbBindExactHit_(env, pack, actor, hit, phone, nick, name) {
   return view;
 }
 
+/** gbCabinetDelete: подписка отменяется как gbCabinetPlan cancel, заказы Бойни не трогаем, личные поля кабинета стираем. */
+async function gbCabinetDelete_(env, params, actor, pack) {
+  await gbMergePlan_(env, actor.tid, {
+    op: "cancel",
+    status: "cancelled",
+    summary: "Аккаунт удалён, подписка отменена",
+    clientChangeId: params && params.clientChangeId
+  });
+  const tid = String(actor.tid || "");
+  const now = new Date().toISOString();
+  pack.users = (pack.users || []).map(function (u) {
+    if (String(u.telegramId || "") !== tid) return u;
+    return {
+      userId: u.userId,
+      telegramId: tid,
+      name: "",
+      username: "",
+      phone: "",
+      access: "deleted",
+      createdAt: u.createdAt || "",
+      deletedAt: now
+    };
+  });
+  pack.links = (pack.links || []).filter(function (l) { return String(l.telegramId || "") !== tid; });
+  pack.pets = (pack.pets || []).filter(function (p) { return String(p.ownerTelegramId || "") !== tid; });
+  await gbSavePack_(env, pack);
+  return { status: "success", deleted: true, cancelled: true, writesOrders: false };
+}
+
 async function handleGbCabinet_(action, params, env) {
   const a = String(action || "");
   const actor = await gbActor_(params, env);
   if (!actor.ok) return actor;
   const pack = await gbLoadPack_(env);
+  if (/^gbCabinetDelete$/i.test(a)) return gbCabinetDelete_(env, params, actor, pack);
   if (/^gbCabinet$/i.test(a)) return gbBuildCabinet_(env, pack, actor.tid);
   if (/^gbCabinetRegister$/i.test(a)) {
     const name = String((params && params.name) || "").trim();
