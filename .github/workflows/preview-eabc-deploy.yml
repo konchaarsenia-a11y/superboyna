@@ -18,6 +18,8 @@ on:
       - cursor/bp-cost-defer-nick-eabc
       # retail-2dog-price-h1: preview deploy этой ветки (не prod)
       - cursor/retail-2dog-price-eabc
+      # courier-moved-hide-h1: перенесённый клиент не должен оставаться у курьера (не prod)
+      - cursor/courier-moved-hide-eabc
     paths:
       - boinya-c/proxy/worker.js
       - boinya-c/proxy/*.js

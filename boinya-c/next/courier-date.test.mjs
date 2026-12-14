@@ -116,4 +116,37 @@ test("наложение курьера только читает заказы �
   // t506: GAS-revalidate курьера снова накладывает D1-части адреса
   assert.match(src, /mergeCourierAddrPartsOnto_/);
   assert.match(src, /t506/);
+  // courier-moved-hide-h1: overlay режет tombstone/moveEpoch как getClients
+  assert.match(overlay, /filterTombstonedClients_/);
+  assert.match(overlay, /courier-moved-hide-h1/);
+});
+
+test("courier-moved-hide-h1: snap без dateIso не держит перенесённого на старой дате", () => {
+  const api = boot();
+  const want = "2026-12-14";
+  const merged = api.courierMergeDateRows_(
+    [
+      { name: "Nesty", matchKey: "NESTY", segment: "Р" },
+      { name: "keep", matchKey: "KEEP", segment: "ПП", dateIso: want }
+    ],
+    [{ id: "k", name: "keep", matchKey: "KEEP", segment: "ПП", dateIso: want }],
+    want
+  );
+  assert.equal(merged.map(function (c) { return c.name; }).join(","), "keep");
+  assert.equal(
+    merged.some(function (c) { return String(c.name || "").toLowerCase() === "nesty"; }),
+    false
+  );
+  const wrongDate = api.courierMergeDateRows_(
+    [{ name: "Nesty", matchKey: "NESTY", segment: "Р", dateIso: "2026-12-21" }],
+    [],
+    want
+  );
+  assert.equal(wrongDate.length, 0);
+});
+
+test("courier-moved-hide-h1: rebuild ставит dateIso слота на клиента", () => {
+  const rebuild = src.slice(src.indexOf("async function rebuildCourierDay_"), src.indexOf("async function rebuildAssemblyDay_"));
+  assert.match(rebuild, /courier-moved-hide-h1/);
+  assert.match(rebuild, /dateIso:\s*infoIso\s*\|\|\s*c\.dateIso/);
 });
