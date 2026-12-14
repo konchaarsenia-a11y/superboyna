@@ -99,6 +99,20 @@
     return "retail";
   }
 
+  // retail-2dog-price-h1: при 2 собаках — обе корзины в один retailQuote (1 доставка, порог 80 на сумму)
+  function retailBasketList_(state) {
+    state = state || {};
+    var baskets = state.baskets || {};
+    if (Number(state.dogCount) >= 2) {
+      var both = [];
+      (baskets[1] || []).forEach(function (it) { both.push(it); });
+      (baskets[2] || []).forEach(function (it) { both.push(it); });
+      return both;
+    }
+    var dog = Number(state.activeDog) === 2 ? 2 : 1;
+    return baskets[dog] || state.basket || [];
+  }
+
   /** Цена как в sendEntireOrder: БП free = 0, БП cost = поле (себес), розница = поле или прайс, ПП/партнёр = поле или null. */
   function orderPriceOf(state, eng) {
     state = state || {};
@@ -112,8 +126,8 @@
       return 0;
     }
     if (ot === "retail") {
-      var dog = Number(state.activeDog) === 2 ? 2 : 1;
-      var list = (state.baskets && state.baskets[dog]) || state.basket || [];
+      // retail-2dog-price-h1: не брать только activeDog — иначе цена одной корзины при двух собаках
+      var list = retailBasketList_(state);
       var local = eng.retailQuote(list, !!state.retailPaidDelivery);
       var pv = state.priceInput;
       if (pv !== "" && pv != null && !isNaN(Number(String(pv).replace(",", ".")))) {
@@ -126,9 +140,8 @@
   }
 
   function retailDisplayed(state, eng) {
-    var dog = Number(state.activeDog) === 2 ? 2 : 1;
-    var list = (state.baskets && state.baskets[dog]) || [];
-    return eng.retailQuote(list, !!state.retailPaidDelivery);
+    // retail-2dog-price-h1: syncRetail/поле «Цена» — тот же список, что orderPriceOf
+    return eng.retailQuote(retailBasketList_(state), !!state.retailPaidDelivery);
   }
 
   function addressFull(state, eng) {

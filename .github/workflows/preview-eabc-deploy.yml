@@ -16,6 +16,8 @@ on:
       - cursor/t602u-pack-eabc
       # bp-cost-defer-nick-h1: preview deploy этой ветки (не prod)
       - cursor/bp-cost-defer-nick-eabc
+      # retail-2dog-price-h1: preview deploy этой ветки (не prod)
+      - cursor/retail-2dog-price-eabc
     paths:
       - boinya-c/proxy/worker.js
       - boinya-c/proxy/*.js
