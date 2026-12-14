@@ -1920,6 +1920,43 @@ var ASM_CHEW_PER_BIG = 4;
       return Number(res && res.cost) || 0;
     }
 
+    /** price-basis-interest-h1: сумма фактического себеса (интерес / Себес). */
+    function recalcPpFactCostSum(res, list) {
+      if (res && res.factRawCost != null && isFinite(Number(res.factRawCost))) {
+        return Math.round(Number(res.factRawCost) * 100) / 100;
+      }
+      var meta = {};
+      (list || []).forEach(function (it) {
+        var n = String(it.name || it.main || "").trim();
+        var s = String(it.sub || "").trim();
+        meta[n + "|" + s] = it;
+        meta[n] = it;
+      });
+      var sum = 0;
+      var used = false;
+      (res && res.lines ? res.lines : []).forEach(function (L) {
+        var it = meta[L.name + "|" + (L.sub || "")] || meta[L.name] || {};
+        var cat = it.cat || "";
+        var piece = L.piece === true ||
+          cat === "chew" || cat === "chews" ||
+          /шт/i.test(String(L.name || "")) ||
+          unitForItem(cat, L.name) === "шт";
+        var unit =
+          L.factUnitPrice != null && Number(L.factUnitPrice) > 0
+            ? Number(L.factUnitPrice)
+            : Number(L.unitPrice != null ? L.unitPrice : L.per100) || 0;
+        var val = Number(L.val) || 0;
+        if (L.factCost != null && isFinite(Number(L.factCost))) {
+          sum += Number(L.factCost);
+        } else {
+          sum += piece ? unit * val : (val / 100) * unit;
+        }
+        used = true;
+      });
+      if (used) return Math.round(sum * 100) / 100;
+      return Number(res && (res.factRawCost != null ? res.factRawCost : res.cost)) || 0;
+    }
+
     function calcDressuraFractionMarkup(list, rates) {
       var r = dressuraFractionRates(rates || getPriceFracRates());
       var sum = 0;
@@ -2542,6 +2579,12 @@ var ASM_CHEW_PER_BIG = 4;
     var frac = opts.fracTotal;
     if (frac == null) frac = calcDressuraFractionMarkup(opts.list || [], opts.fracRates || _fracRates).total;
     var total = applyLocalPpFact_(opts.costSum, _coef, opts.deliveriesN, packs || 0, frac || 0, opts.packHint || "", opts.list || []);
+    /* price-basis-interest-h1: цена от costSum (себес в цене); интерес — от factCostSum. */
+    if (_lastPpCostFact && opts.factCostSum != null && isFinite(Number(opts.factCostSum))) {
+      var factRaw = Math.round(Number(opts.factCostSum) * 100) / 100;
+      _lastPpCostFact.rawCost = factRaw;
+      _lastPpCostFact.priceBasisRawCost = Math.round((Number(opts.costSum) || 0) * 100) / 100;
+    }
     return { total: total, fact: _lastPpCostFact, hint: _hint };
   }
 
@@ -2659,6 +2702,7 @@ var ASM_CHEW_PER_BIG = 4;
     packHintFromU_: packHintFromU_,
     calcDressuraFractionMarkup: calcDressuraFractionMarkup,
     recalcPpCostSum: recalcPpCostSum,
+    recalcPpFactCostSum: recalcPpFactCostSum,
     quotePp: quotePp,
     quoteCostTab_: quoteCostTab_,
     composeCostTabMessage_: composeCostTabMessage_,

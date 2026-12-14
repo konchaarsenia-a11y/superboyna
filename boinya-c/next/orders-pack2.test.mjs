@@ -126,7 +126,7 @@ test("desktop: долгоживущая сессия ds1", () => {
 });
 
 test("cache bump present", () => {
-  assert.match(nextHtml, /v=71125480/);
+  assert.match(nextHtml, /v=71125481/);
 });
 
 /* —— закрепы функций страницы «Заказы» (не ломать следующими правками) —— */

@@ -121,10 +121,32 @@
     return out;
   }
 
+  /**
+   * price-basis-interest-h1: короткая цветная метка (прайс / себес-строка).
+   * Цена позиции против фактического себеса.
+   */
+  function shortChip_(price, factCost, escFn) {
+    var esc = typeof escFn === "function" ? escFn : function (s) { return String(s == null ? "" : s); };
+    var a = analyze(price, factCost);
+    if (!(a.turnover > 0) && !(a.cost > 0)) return "";
+    var tier = TIERS.filter(function (t) { return t.id === a.current; })[0];
+    var label = tier ? tier.label : a.current;
+    return (
+      '<span class="nx-interest-chip" data-tier="' +
+      esc(a.current) +
+      '">' +
+      esc(label) +
+      " · " +
+      esc(String(a.pct)) +
+      "%</span>"
+    );
+  }
+
   return {
     TIERS: TIERS,
     monthVariableCost_: monthVariableCost_,
     analyze: analyze,
-    html: html
+    html: html,
+    shortChip_: shortChip_
   };
 });

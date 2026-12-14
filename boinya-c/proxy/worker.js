@@ -46,6 +46,12 @@ import {
   weightedAvgPcsPerKg_,
   weightedAvgPieceCost_
 } from "./price-canon-v2.js";
+/* price-basis-interest-h1: факт vs себес в цене для calc/прайса. */
+import {
+  applyPriceBasisToCostsMap_,
+  dualCostLine_,
+  seedPriceBasisMissing_
+} from "./price-basis.js";
 import { duplicateSheetBlocked_, planAfkPpSplit_ } from "./afk-guard.js";
 import {
   parsePpDeliveriesN_,
@@ -1115,7 +1121,7 @@ const AUTH_OWNER_RE = new RegExp(
     "repairSubscriptionCards|lookupClient|unlockPpCostBreakdown|setupWeekendFormulas|savePartner|deletePartner|addPricePosition|" +
     "repair(?!Surveys$)[A-Za-z0-9_]*|heal[A-Za-z0-9_]*|wipe[A-Za-z0-9_]*|undelete[A-Za-z0-9_]*|restore[A-Za-z0-9_]*|" +
     "force(?!SurveyRemind$)[A-Za-z0-9_]*|seed[A-Za-z0-9_]*|reseed[A-Za-z0-9_]*|dedupe[A-Za-z0-9_]*|scrub[A-Za-z0-9_]*|" +
-    "materializeWeekForce|migrateCrm[A-Za-z0-9_]*|saveWarehouse|deleteWarehouse|setDepartureWarehouse|listRawCosts|saveRawCost|savePieceBatch|deletePieceBatch|publishRetailFromCosts)$"
+    "materializeWeekForce|migrateCrm[A-Za-z0-9_]*|saveWarehouse|deleteWarehouse|setDepartureWarehouse|listRawCosts|saveRawCost|promoteRawCostToPrice|savePieceBatch|deletePieceBatch|publishRetailFromCosts)$"
   );
 // orders-pack2: #25 — finishFullWeek по вкладке finishWeekScreen (не только owner)
 // v71116014: «Задачи ☰» (deferredScreen) больше не даёт saveOrder и т.п. — только действия с отложенным.
@@ -1976,6 +1982,8 @@ async function handleAction_(action, params, env, url, ctx, request) {
   if (a === "listPricePositions") return listPricePositions_(params, env, actor);
   if (a === "listRawCosts") return listRawCosts_(params, env, actor);
   if (a === "saveRawCost") return saveRawCost_(params, env, actor);
+  /* price-basis-interest-h1: перенести фактический себес в себес в цене. */
+  if (a === "promoteRawCostToPrice") return promoteRawCostToPrice_(params, env, actor);
   /* chew-batch-avg: партии жевалок (кг→шт) отдельно от raw_cost_ver. */
   if (a === "savePieceBatch") return savePieceBatch_(params, env, actor);
   if (a === "deletePieceBatch") return deletePieceBatch_(params, env, actor);
@@ -4512,6 +4520,103 @@ function rawCostNormSku_(s) {
     .replace(/\s+/g, " ");
 }
 
+/* price-basis-interest-h1: таблица себеса в цене (не трогает raw_cost_ver). */
+async function ensureRawCostPriceBasisTable_(env) {
+  if (!env || !env.DB) return;
+  try {
+    await ensurePriceCanonV2Schema_(env);
+  } catch (eSch) {}
+  try {
+    await env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS raw_cost_price_basis (" +
+        "sku_key TEXT PRIMARY KEY, sku_id TEXT, cost REAL NOT NULL, " +
+        "updated_at TEXT NOT NULL, actor_tg TEXT, source TEXT)"
+    ).run();
+  } catch (eTbl) {}
+}
+
+async function loadRawCostPriceBasisMap_(env) {
+  const out = Object.create(null);
+  if (!env || !env.DB) return out;
+  try {
+    await ensureRawCostPriceBasisTable_(env);
+    const q = await env.DB.prepare(
+      "SELECT sku_key AS skuKey, sku_id AS skuId, cost FROM raw_cost_price_basis"
+    ).all();
+    (q && q.results ? q.results : []).forEach(function (r) {
+      const cost = Number(r && r.cost);
+      if (!(isFinite(cost) && cost > 0)) return;
+      const key = rawCostNormSku_((r && r.skuKey) || "");
+      const skuId = String((r && r.skuId) || "").trim();
+      if (key) out[key] = cost;
+      if (skuId) out[skuId] = cost;
+    });
+  } catch (eLoad) {}
+  return out;
+}
+
+async function upsertRawCostPriceBasis_(env, skuKey, skuId, cost, actorTg, source) {
+  if (!env || !env.DB) return false;
+  const key = rawCostNormSku_(skuKey);
+  const c = Number(cost);
+  if (!key || !(isFinite(c) && c > 0)) return false;
+  await ensureRawCostPriceBasisTable_(env);
+  const nowIso = new Date().toISOString();
+  await env.DB.prepare(
+    "INSERT INTO raw_cost_price_basis (sku_key, sku_id, cost, updated_at, actor_tg, source) VALUES (?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(sku_key) DO UPDATE SET cost = excluded.cost, sku_id = excluded.sku_id, " +
+      "updated_at = excluded.updated_at, actor_tg = excluded.actor_tg, source = excluded.source"
+  )
+    .bind(key, skuId || null, c, nowIso, actorTg || null, source || "seed")
+    .run();
+  return true;
+}
+
+/** price-basis-interest-h1: для позиций без basis — стартуем равным факту (цены не сдвигаются). */
+async function ensureRawCostPriceBasisSeed_(env, versions) {
+  if (!env || !env.DB) return { seeded: 0 };
+  await ensureRawCostPriceBasisTable_(env);
+  const existing = await loadRawCostPriceBasisMap_(env);
+  const factual = Object.create(null);
+  const today = new Date().toISOString().slice(0, 10);
+  (RAW_COST_BUILTIN_ || []).forEach(function (row) {
+    const sku = String((row && row.sku) || "").trim();
+    if (!sku) return;
+    const eff = rawCostEffective_(versions || [], sku, today, row.cost);
+    const cost = eff.cost != null ? Number(eff.cost) : Number(row.cost);
+    if (!(isFinite(cost) && cost > 0)) return;
+    const key = rawCostNormSku_(sku);
+    factual[key] = cost;
+    const skuId = resolvePriceSkuId_(sku, "") || "";
+    if (skuId) factual[skuId] = cost;
+  });
+  /* Также версии с sku_id, которых нет в builtin. */
+  (versions || []).forEach(function (v) {
+    const sku = String((v && v.sku) || "").trim();
+    const skuId = String((v && (v.sku_id || v.skuId)) || "").trim();
+    const key = rawCostNormSku_(sku);
+    if (!key && !skuId) return;
+    const eff = sku ? rawCostEffective_(versions, sku, "9999-12-31", null) : null;
+    const cost = eff && eff.cost != null ? Number(eff.cost) : Number(v && v.cost);
+    if (!(isFinite(cost) && cost > 0)) return;
+    if (key && factual[key] == null) factual[key] = cost;
+    if (skuId && factual[skuId] == null) factual[skuId] = cost;
+  });
+  const missing = seedPriceBasisMissing_(factual, existing);
+  let seeded = 0;
+  for (let i = 0; i < missing.length; i++) {
+    const m = missing[i];
+    /* sku_id ключи без имени — пропускаем seed по id-only если уже есть name-key. */
+    const looksId = /^[a-z0-9_-]+$/i.test(m.key) && m.key.length < 40 && m.key === m.key.toLowerCase();
+    if (looksId && existing[m.key] == null) {
+      /* всё равно сидим по id, если факта нет под именем */
+    }
+    const ok = await upsertRawCostPriceBasis_(env, m.key, looksId ? m.key : "", m.cost, "", "seed-eq-fact");
+    if (ok) seeded += 1;
+  }
+  return { seeded: seeded };
+}
+
 function rawYieldNum_(v, fallback) {
   const y = Number(v);
   if (y > 0 && y <= 1) return y;
@@ -4580,6 +4685,11 @@ async function listRawCosts_(params, env, actor) {
     return { status: "error", message: "forbidden" };
   }
   const versions = await loadRawCostVersions_(env);
+  /* price-basis-interest-h1: сид себеса в цене = факт, чтобы цены не сдвинулись. */
+  try {
+    await ensureRawCostPriceBasisSeed_(env, versions);
+  } catch (eSeed) {}
+  const basisMap = await loadRawCostPriceBasisMap_(env);
   const yields = await warehouseYieldMap_(env);
   /* chew-pcs-kg: партии по sku_id для UI (себес партии + факт шт/кг). */
   const batchesBySku = await loadPieceBatchesGrouped_(env);
@@ -4603,11 +4713,21 @@ async function listRawCosts_(params, env, actor) {
     const lastBatchPcs = lastBatch
       ? pcsPerKgFromBatch_(lastBatch.weightKg, lastBatch.pieces)
       : null;
+    const factCost = cur && cur.cost != null ? cur.cost : row.cost;
+    const key = rawCostNormSku_(row.sku);
+    /* price-basis-interest-h1: priceCost = себес в цене; без строки = факт. */
+    let priceCost = factCost;
+    if (skuId && basisMap[skuId] != null) priceCost = basisMap[skuId];
+    else if (basisMap[key] != null) priceCost = basisMap[key];
     return {
       sku: row.sku,
       skuId: skuId,
       piece: !!piece,
-      cost: cur && cur.cost != null ? cur.cost : row.cost,
+      cost: factCost,
+      /* price-basis-interest-h1 */
+      factCost: factCost,
+      priceCost: priceCost,
+      dualLine: dualCostLine_(factCost, priceCost),
       costKg: cur && cur.costKg != null ? cur.costKg : null,
       pcsPerKg: cur && cur.pcsPerKg != null ? cur.pcsPerKg : null,
       shrinkPct: cur && cur.shrinkPct != null ? cur.shrinkPct : null,
@@ -4622,16 +4742,19 @@ async function listRawCosts_(params, env, actor) {
       batchPcsPerKg: batchPcsPerKg,
       lastBatchCost: lastBatch ? lastBatch.costPiece : null,
       lastBatchPcsPerKg: lastBatchPcs,
-      calcCost: cur && cur.cost != null ? cur.cost : row.cost
+      calcCost: factCost
     };
   });
   return {
     status: "success",
     items: items,
     versions: versions,
+    /* price-basis-interest-h1 */
+    priceBasis: true,
+    basisMap: basisMap,
     /* chew-pcs-kg: штуки — цена/кг + шт/кг → себес/шт; партии не в calc. */
     shrinkNote:
-      "Граммы: цена за кг и усушка % → себес за 100 г. Штуки: цена/кг и среднее шт/кг → себес/шт; партии (реальный себес и факт шт/кг) — только статистика, шт/кг руками не перезаписывают. Розница клиенту не меняется, пока не нажать «Обновить прайс»."
+      "Граммы: цена за кг и усушка % → себес за 100 г. Штуки: цена/кг и среднее шт/кг → себес/шт; партии (реальный себес и факт шт/кг) — только статистика, шт/кг руками не перезаписывают. Сохранение факта не меняет себес в цене и прайс; «Перенести в цену» / «Обновить прайс» — отдельно."
   };
 }
 
@@ -4878,17 +5001,41 @@ async function saveRawCost_(params, env, actor) {
     }
   }
   try { await stageCNoteRaw_(env, sku, cost, shrink); } catch (eRaw) {}
+  /* price-basis-interest-h1: факт пишем; себес в цене НЕ трогаем (сид только если ещё нет). */
+  try {
+    const basisMap = await loadRawCostPriceBasisMap_(env);
+    const key = rawCostNormSku_(sku);
+    const has =
+      (skuId && basisMap[skuId] != null) || (key && basisMap[key] != null);
+    if (!has && cost != null && Number(cost) > 0) {
+      await upsertRawCostPriceBasis_(env, sku, skuId, cost, actorTg, "seed-on-first-fact");
+    }
+  } catch (ePb) {}
   if (await isPriceCanonV2Live_(env)) {
     try {
       /* chew-pcs-kg: dated cost в snap; hint партий без смены pcs_per_kg. */
       await rebuildPriceCostsPpV2_(env, putSnap_, loadRawCostVersions_, loadPieceBatchesGrouped_);
     } catch (eRb) {}
   }
+  let priceCost = null;
+  try {
+    const basisAfter = await loadRawCostPriceBasisMap_(env);
+    const keyA = rawCostNormSku_(sku);
+    if (skuId && basisAfter[skuId] != null) priceCost = basisAfter[skuId];
+    else if (basisAfter[keyA] != null) priceCost = basisAfter[keyA];
+    else priceCost = cost;
+  } catch (ePc) {
+    priceCost = cost;
+  }
   return {
     status: "success",
     sku: sku,
     skuId: skuId || "",
     cost: cost,
+    /* price-basis-interest-h1 */
+    factCost: cost,
+    priceCost: priceCost,
+    dualLine: dualCostLine_(cost, priceCost),
     costKg: costKg,
     pcsPerKg: pcsPerKg,
     shrinkPct: shrinkPct,
@@ -4899,6 +5046,55 @@ async function saveRawCost_(params, env, actor) {
     scaled: scaled,
     effectiveFrom: from,
     retailFrozen: true,
+    priceBasisUntouched: true,
+    cardsUntouched: true
+  };
+}
+
+/** price-basis-interest-h1: Перенести в цену — себес в цене = текущий факт. */
+async function promoteRawCostToPrice_(params, env, actor) {
+  if (!(actor && (actor.isOwner || actor.role === "owner"))) {
+    return { status: "error", message: "forbidden" };
+  }
+  const sku = String((params && params.sku) || "").trim();
+  if (!sku) return { status: "error", message: "sku" };
+  const skuId = String((params && params.skuId) || resolvePriceSkuId_(sku, "") || "").trim();
+  const versions = await loadRawCostVersions_(env);
+  const builtin = RAW_COST_BUILTIN_.filter(function (row) {
+    return rawCostNormSku_(row.sku) === rawCostNormSku_(sku);
+  })[0];
+  const eff = rawCostEffective_(versions, sku, "9999-12-31", builtin ? builtin.cost : null);
+  const fact = eff.cost != null ? Number(eff.cost) : builtin ? Number(builtin.cost) : null;
+  if (!(isFinite(fact) && fact > 0)) return { status: "error", message: "нет фактического себеса" };
+  const basisBefore = await loadRawCostPriceBasisMap_(env);
+  const key = rawCostNormSku_(sku);
+  let was =
+    skuId && basisBefore[skuId] != null
+      ? Number(basisBefore[skuId])
+      : basisBefore[key] != null
+        ? Number(basisBefore[key])
+        : fact;
+  const actorTg = String((actor && actor.telegramId) || "");
+  await upsertRawCostPriceBasis_(env, sku, skuId, fact, actorTg, "promote-to-price");
+  if (skuId && skuId !== key) {
+    try {
+      await upsertRawCostPriceBasis_(env, skuId, skuId, fact, actorTg, "promote-to-price");
+    } catch (eId) {}
+  }
+  if (await isPriceCanonV2Live_(env)) {
+    try {
+      await rebuildPriceCostsPpV2_(env, putSnap_, loadRawCostVersions_, loadPieceBatchesGrouped_);
+    } catch (eRb) {}
+  }
+  return {
+    status: "success",
+    sku: sku,
+    skuId: skuId || "",
+    was: was,
+    became: fact,
+    factCost: fact,
+    priceCost: fact,
+    dualLine: dualCostLine_(fact, fact),
     cardsUntouched: true
   };
 }
@@ -4939,6 +5135,11 @@ function retailKeyName_(key) {
 
 async function publishRetailFromCosts_(params, env) {
   const versions = await loadRawCostVersions_(env);
+  /* price-basis-interest-h1: прайс от себеса в цене, не от факта. */
+  try {
+    await ensureRawCostPriceBasisSeed_(env, versions);
+  } catch (eSeedP) {}
+  const priceBasisMap = await loadRawCostPriceBasisMap_(env);
   const today = new Date().toISOString().slice(0, 10);
   let snap = null;
   try {
@@ -4957,8 +5158,13 @@ async function publishRetailFromCosts_(params, env) {
   const lines = [];
   RAW_COST_BUILTIN_.forEach(function (row) {
     const eff = rawCostEffective_(versions, row.sku, today, row.cost);
-    const cur = eff.cost != null ? eff.cost : Number(row.cost);
+    const fact = eff.cost != null ? Number(eff.cost) : Number(row.cost);
     const key = rawCostNormSku_(row.sku);
+    const skuId = resolvePriceSkuId_(row.sku, "") || "";
+    /* price-basis-interest-h1: cur = себес в цене (fallback факт). */
+    let cur = fact;
+    if (skuId && priceBasisMap[skuId] != null) cur = Number(priceBasisMap[skuId]);
+    else if (priceBasisMap[key] != null) cur = Number(priceBasisMap[key]);
     const old = hadBasis && nextBasis[key] != null ? Number(nextBasis[key]) : Number(row.cost);
     nextBasis[key] = cur;
     if (!(old > 0) || !(cur > 0) || Math.abs(cur - old) < 0.0001) return;
@@ -33407,10 +33613,22 @@ async function costsForCalcD1_(env, costs, params) {
       const grouped = await loadPieceBatchesGrouped_(env);
       map = annotatePieceBatchHints_(map, grouped);
     } catch (eBat) {}
+    /* price-basis-interest-h1: unitPrice ← себес в цене; factUnitPrice ← факт. */
+    try {
+      await ensureRawCostPriceBasisSeed_(env, versions);
+      const basis = await loadRawCostPriceBasisMap_(env);
+      map = applyPriceBasisToCostsMap_(map, basis);
+    } catch (ePb) {}
     map.__canonV2 = true;
     return map;
   }
-  return overlayRawCostsD1_(costs, versions, asOf);
+  let overlay = overlayRawCostsD1_(costs, versions, asOf);
+  try {
+    await ensureRawCostPriceBasisSeed_(env, versions);
+    const basis = await loadRawCostPriceBasisMap_(env);
+    overlay = applyPriceBasisToCostsMap_(overlay, basis);
+  } catch (ePb2) {}
+  return overlay;
 }
 
 function ppCostNameVariantsD1_(name) {
@@ -33616,6 +33834,7 @@ function buildPpLinesFromCostsD1_(basket, costs, opts) {
   opts = opts || {};
   const lines = [];
   let totalCost = 0;
+  let totalFactCost = 0; /* price-basis-interest-h1 */
   let missing = 0;
   const missingSkus = [];
   for (let i = 0; i < (basket || []).length; i++) {
@@ -33628,6 +33847,7 @@ function buildPpLinesFromCostsD1_(basket, costs, opts) {
     if (isGramCrumbLineD1_(it)) {
       const crumbCost = crumbRawCostD1_(it, costs, val, opts);
       totalCost += crumbCost;
+      totalFactCost += crumbCost;
       const parentUnit = val > 0 ? Math.round((crumbCost / val) * 10000) / 100 : 0;
       lines.push({
         name: name,
@@ -33635,18 +33855,25 @@ function buildPpLinesFromCostsD1_(basket, costs, opts) {
         val: val,
         per100: parentUnit,
         unitPrice: parentUnit,
+        factUnitPrice: parentUnit,
         piece: false,
         cat: "crumb",
         crumbKind: it.crumbKind || "",
         sources: Array.isArray(it.sources) ? it.sources : [],
         ratio: Array.isArray(it.ratio) ? it.ratio : [],
-        cost: Math.round(crumbCost * 100) / 100
+        cost: Math.round(crumbCost * 100) / 100,
+        factCost: Math.round(crumbCost * 100) / 100
       });
       continue;
     }
     const skuId = resolvePriceSkuId_(name, sub) || "";
     const info = lookupPpCostInfoD1_(costs, name, sub, opts.zeroKeys);
     const unitPrice = info ? Number(info.unitPrice != null ? info.unitPrice : info.per100) || 0 : 0;
+    /* price-basis-interest-h1: факт для интереса/Себес; unitPrice — себес в цене. */
+    const factUnit =
+      info && info.factUnitPrice != null && Number(info.factUnitPrice) > 0
+        ? Number(info.factUnitPrice)
+        : unitPrice;
     /* Нет себеса — не считаем 0: помечаем missing для UI. */
     if (!info || !(unitPrice > 0)) {
       missing++;
@@ -33657,9 +33884,11 @@ function buildPpLinesFromCostsD1_(basket, costs, opts) {
         val: val,
         per100: null,
         unitPrice: null,
+        factUnitPrice: null,
         piece: !!(cat === "chew" || cat === "chews" || isPieceSkuNameD1_(name) || /шт/i.test(name)),
         cat: cat,
         cost: null,
+        factCost: null,
         missingCost: true,
         skuId: skuId
       });
@@ -33671,16 +33900,20 @@ function buildPpLinesFromCostsD1_(basket, costs, opts) {
     else if (isPieceSkuNameD1_(name) || /шт/i.test(name)) piece = true;
     else if (info && info.grams === false) piece = true;
     const cost = piece ? unitPrice * val : (val / 100) * unitPrice;
+    const factLine = piece ? factUnit * val : (val / 100) * factUnit;
     totalCost += cost;
+    totalFactCost += factLine;
     lines.push({
       name: name,
       sub: sub,
       val: val,
       per100: unitPrice,
       unitPrice: unitPrice,
+      factUnitPrice: factUnit,
       piece: piece,
       cat: cat,
       cost: Math.round(cost * 100) / 100,
+      factCost: Math.round(factLine * 100) / 100,
       skuId: skuId || (info && info.skuId) || "",
       /* chew-pcs-kg: экономика — партия, факт шт/кг, ручные шт/кг и себес. */
       batchAvg: info && info.batchAvg != null ? Number(info.batchAvg) : null,
@@ -33696,6 +33929,8 @@ function buildPpLinesFromCostsD1_(basket, costs, opts) {
   return {
     lines: lines,
     rawCost: Math.round(totalCost * 100) / 100,
+    /* price-basis-interest-h1 */
+    factRawCost: Math.round(totalFactCost * 100) / 100,
     missing: missing,
     missingSkus: missingSkus
   };
@@ -33773,6 +34008,15 @@ async function calcPpFactFromD1Costs_(params, env, ctx, costs, opts) {
   });
   ok.cost = built.rawCost;
   ok.rawCost = built.rawCost;
+  /* price-basis-interest-h1: клиентская цена от себеса в цене; интерес/Себес — от факта. */
+  const factRaw =
+    built.factRawCost != null && isFinite(Number(built.factRawCost))
+      ? Number(built.factRawCost)
+      : built.rawCost;
+  ok.factRawCost = factRaw;
+  if (ok.rawCost != null) {
+    /* оставляем price-basis в rawCost/cost; интерес читает factRawCost */
+  }
   ok.markup = fact.coef;
   ok.scheme = fact.scheme;
   ok.total = Math.round(built.rawCost * fact.coef * 100) / 100;

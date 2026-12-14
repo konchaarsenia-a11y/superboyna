@@ -415,6 +415,12 @@ export async function ensurePriceCanonV2Schema_(env) {
       "id INTEGER PRIMARY KEY AUTOINCREMENT, sku_id TEXT NOT NULL, price REAL, unit TEXT NOT NULL DEFAULT '', " +
       "effective_from TEXT NOT NULL, created_at TEXT NOT NULL, actor_tg TEXT, source TEXT)"
   ).run();
+  /* price-basis-interest-h1: себес в цене отдельно от фактического raw_cost_ver. */
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS raw_cost_price_basis (" +
+      "sku_key TEXT PRIMARY KEY, sku_id TEXT, cost REAL NOT NULL, " +
+      "updated_at TEXT NOT NULL, actor_tg TEXT, source TEXT)"
+  ).run();
   await env.DB.prepare(
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '')"
   ).run();

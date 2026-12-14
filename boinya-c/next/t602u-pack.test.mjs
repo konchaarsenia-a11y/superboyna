@@ -128,7 +128,7 @@ test("tg-dates-msg-h1: IG HTML-ссылки + текст клиенту без �
   assert.match(worker, /<a href="/);
 });
 
-test("t602u deployMarker + VER 71125480", () => {
+test("t602u deployMarker + VER 71125481", () => {
   // tip asm-move-fresh-h1|cut-read-race-h1|assembler-keep-h1|…
   assert.match(worker, /asm-move-fresh-h1/);
   assert.match(worker, /cut-read-race-h1/);
@@ -144,8 +144,8 @@ test("t602u deployMarker + VER 71125480", () => {
   assert.match(worker, /settings-req-h1/);
   assert.match(worker, /tg-dates-msg-h1/);
   assert.match(worker, /ceh-cut-finish-h1/);
-  assert.match(nextHtml, /71125480/);
-  assert.match(swJs, /71125480/);
+  assert.match(nextHtml, /71125481/);
+  assert.match(swJs, /71125481/);
   assert.match(worker, /function previewSeedT602u_/);
   assert.match(worker, /previewSeedT602u/);
   assert.match(worker, /clearDeferredCancelTombstone_/);

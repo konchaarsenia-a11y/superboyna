@@ -24,6 +24,8 @@ on:
       - cursor/t602u-cut-day-eabc
       # katyal-courier-keep-h1: overlay не режет weekday tomb живых date_iso (не prod)
       - cursor/katyal-courier-keep-eabc
+      # price-basis-interest-h1: факт vs себес в цене + шкала интереса (не prod)
+      - cursor/price-basis-interest-eabc
     paths:
       - boinya-c/proxy/worker.js
       - boinya-c/proxy/*.js
