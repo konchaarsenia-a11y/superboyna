@@ -499,6 +499,7 @@ try {
   /* cut finish UI: API уже завершил — не re-seed (иначе чистит xfer). leave → re-enter */
   // t602u-cut-day-h1: show("cut") зовёт forceSmartDay(завтра) — вернуть dayUsed как у #nxCourDay
   async function pinCutDay_(day) {
+    await page.waitForSelector("#nxCutDay", { timeout: 15000 });
     await page.evaluate((d) => {
       try {
         localStorage.setItem("opsDayCutting", d);
@@ -510,23 +511,27 @@ try {
       }
     }, day);
   }
-  await page.evaluate((day) => {
-    try {
-      localStorage.setItem("opsDayCutting", day);
-      localStorage.setItem("opsDayCourier", day);
-    } catch (e) {}
-    var acc = {
-      status: "success",
-      role: "owner",
-      access: "active",
-      telegramId: "650923866",
-      tabs: ["cuttingScreen", "courierScreen", "courierScreen.route", "courierScreen.assembly"]
-    };
-    if (window.BoinyaProduction && window.BoinyaProduction.bind) window.BoinyaProduction.bind(acc);
-    window.BoinyaProduction.show("cut");
-  }, dayUsed);
-  await pinCutDay_(dayUsed);
-  await page.waitForTimeout(3500);
+  // t602u-cut-day-h1: обязательно await show — иначе loadCut(завтра) догоняет pin и затирает итог (F5 flake)
+  async function showCutPinned_(day) {
+    await page.evaluate(async (d) => {
+      try {
+        localStorage.setItem("opsDayCutting", d);
+        localStorage.setItem("opsDayCourier", d);
+      } catch (e) {}
+      var acc = {
+        status: "success",
+        role: "owner",
+        access: "active",
+        telegramId: "650923866",
+        tabs: ["cuttingScreen", "courierScreen", "courierScreen.route", "courierScreen.assembly"]
+      };
+      if (window.BoinyaProduction && window.BoinyaProduction.bind) window.BoinyaProduction.bind(acc);
+      await window.BoinyaProduction.show("cut");
+    }, day);
+    await pinCutDay_(day);
+    await page.waitForTimeout(3500);
+  }
+  await showCutPinned_(dayUsed);
   const alreadyDone = await page.locator("text=Нарезка завершена").count();
   if (!alreadyDone) {
     const finishBtn = page.locator('[data-act="pr-cut-finish"]');
@@ -538,16 +543,14 @@ try {
       await page.waitForTimeout(2500);
     } else {
       await api("finishCutting", { day: dayUsed, telegramId: OWNER_TG, elapsed: 1500 }, init);
-      await page.evaluate(() => window.BoinyaProduction.show("cut"));
-      await pinCutDay_(dayUsed);
-      await page.waitForTimeout(2500);
+      await showCutPinned_(dayUsed);
     }
   }
-  await page.evaluate(() => window.BoinyaProduction.show("route"));
+  await page.evaluate(async () => {
+    await window.BoinyaProduction.show("route");
+  });
   await page.waitForTimeout(800);
-  await page.evaluate(() => window.BoinyaProduction.show("cut"));
-  await pinCutDay_(dayUsed);
-  await page.waitForTimeout(3500);
+  await showCutPinned_(dayUsed);
   await page.screenshot({ path: path.join(OUT, "t602u-cut-finished.png"), fullPage: true });
   const cutDoneUi = await page.locator("text=Нарезка завершена").count();
   step("ui-cut-finish-reenter", { finishedVisible: cutDoneUi > 0 });
@@ -558,17 +561,9 @@ try {
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForTimeout(2500);
   await page.waitForFunction(() => !!window.BoinyaProduction, null, { timeout: 30000 });
-  await page.evaluate((day) => {
-    try {
-      localStorage.setItem("opsDayCutting", day);
-    } catch (e) {}
-    var acc = { status: "success", role: "owner", access: "active", telegramId: "650923866", tabs: ["cuttingScreen", "courierScreen", "courierScreen.route"] };
-    if (window.BoinyaProduction.bind) window.BoinyaProduction.bind(acc);
-    window.BoinyaProduction.show("cut");
-  }, dayUsed);
-  // t602u-cut-day-h1: после F5 снова pin #nxCutDay (forceSmartDay)
-  await pinCutDay_(dayUsed);
-  await page.waitForTimeout(4000);
+  // t602u-cut-day-h1: F5 — тот же await show + pin (без гонки loadCut)
+  await showCutPinned_(dayUsed);
+  await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(OUT, "t602u-cut-finished-f5.png"), fullPage: true });
   const cutDoneF5 = await page.locator("text=Нарезка завершена").count();
   step("ui-cut-finish-f5", { finishedVisible: cutDoneF5 > 0 });
