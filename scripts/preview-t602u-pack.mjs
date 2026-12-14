@@ -497,6 +497,19 @@ try {
   }
 
   /* cut finish UI: API уже завершил — не re-seed (иначе чистит xfer). leave → re-enter */
+  // t602u-cut-day-h1: show("cut") зовёт forceSmartDay(завтра) — вернуть dayUsed как у #nxCourDay
+  async function pinCutDay_(day) {
+    await page.evaluate((d) => {
+      try {
+        localStorage.setItem("opsDayCutting", d);
+      } catch (e) {}
+      var sel = document.getElementById("nxCutDay");
+      if (sel) {
+        sel.value = d;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }, day);
+  }
   await page.evaluate((day) => {
     try {
       localStorage.setItem("opsDayCutting", day);
@@ -512,6 +525,7 @@ try {
     if (window.BoinyaProduction && window.BoinyaProduction.bind) window.BoinyaProduction.bind(acc);
     window.BoinyaProduction.show("cut");
   }, dayUsed);
+  await pinCutDay_(dayUsed);
   await page.waitForTimeout(3500);
   const alreadyDone = await page.locator("text=Нарезка завершена").count();
   if (!alreadyDone) {
@@ -525,12 +539,14 @@ try {
     } else {
       await api("finishCutting", { day: dayUsed, telegramId: OWNER_TG, elapsed: 1500 }, init);
       await page.evaluate(() => window.BoinyaProduction.show("cut"));
+      await pinCutDay_(dayUsed);
       await page.waitForTimeout(2500);
     }
   }
   await page.evaluate(() => window.BoinyaProduction.show("route"));
   await page.waitForTimeout(800);
   await page.evaluate(() => window.BoinyaProduction.show("cut"));
+  await pinCutDay_(dayUsed);
   await page.waitForTimeout(3500);
   await page.screenshot({ path: path.join(OUT, "t602u-cut-finished.png"), fullPage: true });
   const cutDoneUi = await page.locator("text=Нарезка завершена").count();
@@ -550,6 +566,8 @@ try {
     if (window.BoinyaProduction.bind) window.BoinyaProduction.bind(acc);
     window.BoinyaProduction.show("cut");
   }, dayUsed);
+  // t602u-cut-day-h1: после F5 снова pin #nxCutDay (forceSmartDay)
+  await pinCutDay_(dayUsed);
   await page.waitForTimeout(4000);
   await page.screenshot({ path: path.join(OUT, "t602u-cut-finished-f5.png"), fullPage: true });
   const cutDoneF5 = await page.locator("text=Нарезка завершена").count();
