@@ -284,6 +284,7 @@
     // bp-cost-order-h1: тот же хук, что у розницы — после правки состава
     scheduleBpCost();
     if (state.orderType !== "retail" || state.retailPriceManual) return;
+    // retail-2dog-price-h1: retailDisplayed уже суммирует обе корзины при dogCount≥2
     var q = pay().retailDisplayed(state, eng());
     state.priceInput = q && q.total != null ? String(q.total) : "";
     // orders-pack2: #16 — параллельно для партнёра без ручной цены

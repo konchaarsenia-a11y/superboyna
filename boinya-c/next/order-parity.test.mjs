@@ -203,7 +203,44 @@ test("две собаки попадают в корзину с полем dog",
   assert.equal(basket.length, 2);
   assert.equal(basket[0].dog, 1);
   assert.equal(basket[1].dog, 2);
-  assert.equal(book.orderPrice, "18");
+  // retail-2dog-price-h1: обе корзины → 18+24=42 (раньше брали только activeDog → 18)
+  assert.equal(book.orderPrice, "42");
+  assert.equal(pay.retailDisplayed(state, eng).total, 42);
+});
+
+test("retail-2dog-price-h1: Флора+Майка = 76,15; одна собака без изменений", () => {
+  const flora = { cat: "dressura", main: "ЛЁГКОЕ", name: "ЛЁГКОЕ", sub: "Полоски", value: 325 };
+  const maika = { cat: "dressura", main: "ЛЁГКОЕ", name: "ЛЁГКОЕ", sub: "Ломтики", value: 385 };
+  assert.equal(eng.retailLineCost(flora.main, flora.sub, flora.value, flora.cat, flora).cost, 32.5);
+  assert.equal(eng.retailLineCost(maika.main, maika.sub, maika.value, maika.cat, maika).cost, 34.65);
+  const both = base({
+    orderType: "retail",
+    priceInput: "",
+    retailPaidDelivery: true,
+    dogCount: 2,
+    activeDog: 2,
+    baskets: { 1: [flora], 2: [maika] },
+    notes: []
+  });
+  const q = pay.retailDisplayed(both, eng);
+  assert.equal(q.goods, 67.15);
+  assert.equal(q.delivery, 9);
+  assert.equal(q.total, 76.15);
+  assert.equal(pay.orderPriceOf(both, eng), 76.15);
+  assert.equal(pay.buildSaveBookingParams(both, eng, "Пятница").orderPrice, "76.15");
+  // activeDog=2 раньше давал только Майку+9=43.65 — больше не так
+  assert.notEqual(q.total, 43.65);
+  const one = base({
+    orderType: "retail",
+    priceInput: "",
+    retailPaidDelivery: true,
+    dogCount: 1,
+    activeDog: 1,
+    baskets: { 1: [lung, trachea], 2: [] },
+    notes: []
+  });
+  assert.equal(pay.orderPriceOf(one, eng), 51);
+  assert.equal(pay.retailDisplayed(one, eng).total, 51);
 });
 
 test("за Минском: тег Европочты и отделение в примечании", () => {
