@@ -3354,9 +3354,7 @@
           card._rawCostSource = "live";
           costSnap = liveCost;
         }
-        if (P().recalcPpFactCostSum) {
-          card._factRawCost = P().recalcPpFactCostSum(resE, listE) || costSnap;
-        }
+        /* card-econ-fact-h1: не пересчитываем _factRawCost при открытии Экономики — факт заморожен. */
       }
       if (!factSnap || !(Number(factSnap.factCost) > 0)) {
         var packsE = P().packagesBynFromUCountsLocal_(card.packCounts || {});
@@ -3365,7 +3363,7 @@
           coef: card.coef,
           deliveriesN: monthN(card.deliveries),
           costSum: costSnap,
-          factCostSum: Number(card._factRawCost) || costSnap,
+          /* card-econ-fact-h1: без factCostSum здесь — не двигаем шкалу/факт при открытии листа. */
           list: listE,
           packagesByn: packsE,
           fracRates: card.fracs || fracRates()
