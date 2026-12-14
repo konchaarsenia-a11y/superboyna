@@ -22,6 +22,8 @@ on:
       - cursor/courier-moved-hide-eabc
       # t602u-cut-day-h1: pin #nxCutDay после forceSmartDay в pack smoke (не prod)
       - cursor/t602u-cut-day-eabc
+      # katyal-courier-keep-h1: overlay не режет weekday tomb живых date_iso (не prod)
+      - cursor/katyal-courier-keep-eabc
     paths:
       - boinya-c/proxy/worker.js
       - boinya-c/proxy/*.js

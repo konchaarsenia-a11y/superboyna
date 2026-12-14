@@ -116,9 +116,32 @@ test("наложение курьера только читает заказы �
   // t506: GAS-revalidate курьера снова накладывает D1-части адреса
   assert.match(src, /mergeCourierAddrPartsOnto_/);
   assert.match(src, /t506/);
-  // courier-moved-hide-h1: overlay режет tombstone/moveEpoch как getClients
+  // courier-moved-hide-h1 + katyal-courier-keep-h1: CAL по dateIso, без weekday day tomb
   assert.match(overlay, /filterTombstonedClients_/);
   assert.match(overlay, /courier-moved-hide-h1/);
+  assert.match(overlay, /katyal-courier-keep-h1/);
+  assert.match(overlay, /filterTombstonedClients_\(env,\s*""\s*,\s*list/);
+});
+
+test("katyal-courier-keep-h1: merge оставляет клиента с dateIso слота (неперенесённый)", () => {
+  const api = boot();
+  const want = "2026-12-14";
+  const merged = api.courierMergeDateRows_(
+    [{ name: "___katyal__", matchKey: "KATYAL", segment: "Р" }],
+    [
+      {
+        id: "cal:KATYAL",
+        name: "___katyal__",
+        matchKey: "KATYAL",
+        segment: "Р",
+        dateIso: want
+      }
+    ],
+    want
+  );
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].name, "___katyal__");
+  assert.equal(merged[0].dateIso, want);
 });
 
 test("courier-moved-hide-h1: snap без dateIso не держит перенесённого на старой дате", () => {
