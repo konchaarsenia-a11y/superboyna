@@ -20,6 +20,8 @@ on:
       - cursor/retail-2dog-price-eabc
       # courier-moved-hide-h1: перенесённый клиент не должен оставаться у курьера (не prod)
       - cursor/courier-moved-hide-eabc
+      # t602u-cut-day-h1: pin #nxCutDay после forceSmartDay в pack smoke (не prod)
+      - cursor/t602u-cut-day-eabc
     paths:
       - boinya-c/proxy/worker.js
       - boinya-c/proxy/*.js
