@@ -12869,7 +12869,9 @@ async function rebuildCourierDay_(env, day) {
       col: old.col,
       courierCol: old.courierCol,
       deliveriesN: Number(c.deliveriesN) || Number(old.deliveriesN) || 0,
-      askPaid: sameDate ? !!old.askPaid : false
+      askPaid: sameDate ? !!old.askPaid : false,
+      // courier-moved-hide-h1: дата слота на клиенте — merge не держит undated после переноса
+      dateIso: infoIso || c.dateIso || c.date || ""
     });
     try {
       await enrichCourierClientPp_(merged, env, infoIso);
@@ -14121,7 +14123,8 @@ function courierMergeDateRows_(existing, incoming, iso) {
   (existing || []).forEach(function (c) {
     if (!c) return;
     const have = coerceDateIso_(c.dateIso || c.date || "");
-    if (want && have && have !== want) return;
+    // courier-moved-hide-h1: без dateIso snap держал уже перенесённых (Nesty) на старой дате
+    if (want && have !== want) return;
     kept.push(c);
     mark(c);
   });
@@ -14210,6 +14213,10 @@ async function overlayCourierByDate_(env, day, hit) {
       return !clientInAliasSet_(c, missedSet);
     });
   } catch (eMissOv) {}
+  // courier-moved-hide-h1: overlay обходил tombstone/moveEpoch — курьер видел уже перенесённых (Nesty)
+  try {
+    list = await filterTombstonedClients_(env, day, list || [], { dateIso: iso });
+  } catch (eTombOv) {}
   return Object.assign({}, hit, {
     clients: list,
     date: isoToDmy_(iso) || (hit && hit.date) || "",
