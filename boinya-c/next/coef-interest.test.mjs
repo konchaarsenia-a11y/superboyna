@@ -1,12 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const C = require("./coef-interest.js");
+const here = path.dirname(fileURLToPath(import.meta.url));
 
 test("вариант 2: ступени и разницы в рублях, месяц не ×N", () => {
-  // оборот 70, себес 56 → чистыми 14 (20%) = без интереса
+  // оборот 70, себес 56 → чистыми 14 (20%) = meh (≥15)
   const a = C.analyze(70, 56);
   assert.equal(a.clean, 14);
   assert.equal(a.pct, 20);
@@ -19,6 +23,12 @@ test("вариант 2: ступени и разницы в рублях, мес
   assert.match(byId.bad.gapLabel, /сверху 14/);
   assert.match(byId.loss.gapLabel, /не в минусе/);
   assert.equal(byId.meh.current, true);
+  /* card-econ-fact-h1: плюс сверх текущей / нехватка до следующей. */
+  assert.equal(a.aboveRub, 3.5); // 14 - 10.5 (15% of 70)
+  assert.equal(a.abovePct, 5);
+  assert.equal(a.nextPct, 30);
+  assert.equal(a.needNextRub, 7); // 21 - 14
+  assert.equal(a.needNextPct, 10);
 });
 
 test("себес из fact: бензин+сборщик N раз, без 0.60×N", () => {
@@ -39,12 +49,19 @@ test("убыточно ниже нуля", () => {
   assert.match(a.tiers.find((t) => t.id === "loss").gapLabel, /в минусе 10/);
 });
 
-test("html показывает все пять ступеней", () => {
+test("card-econ-fact-h1: html без ярлыков интереса, с плюс/минус к ступеням", () => {
   const h = C.html(70, 56, (s) => String(s));
-  assert.match(h, /высокий интерес/);
-  assert.match(h, /интересно/);
-  assert.match(h, /без интереса/);
-  assert.match(h, /невыгодно/);
-  assert.match(h, /убыточно/);
-  assert.match(h, /nx-coef-interest__row--on/);
+  assert.doesNotMatch(h, /интерес/i);
+  assert.doesNotMatch(h, /высокий интерес|без интереса|интересно|невыгодно|убыточно/);
+  assert.match(h, /Маржа за месяц/);
+  assert.match(h, /Сверх текущей ступени: \+3\.5 р \(5%\)/);
+  assert.match(h, /До следующей \(≥30%\): ещё 7 р \(10%\)/);
+  assert.match(h, /nx-coef-interest/);
+});
+
+test("card-econ-fact-h1: shortChip без слов интерес", () => {
+  const chip = C.shortChip_(70, 56, (s) => String(s));
+  assert.doesNotMatch(chip, /интерес/i);
+  assert.match(chip, /20%/);
+  assert.match(chip, /data-tier="meh"/);
 });

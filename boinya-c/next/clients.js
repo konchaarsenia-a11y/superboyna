@@ -99,6 +99,8 @@
       factCost: "", statedCost: "", calcFactCost: "", statedTouched: false,
       coef: PP_COEF_DEFAULT, scheme: "RAW26", coefSaved: false, coefTouched: false,
       priceDirty: false,
+      /* card-econ-fact-h1: флаг открытого листа Экономика (заморозка факта). */
+      _econSheetOpen: false,
       _awaitLiveRaw: false,
       _rawCost: null,
       _rawCostSource: "",
@@ -1654,6 +1656,8 @@
 
   function paintCardPriceFields_() {
     if (!(card && view === "card")) return;
+    /* card-econ-fact-h1: пока открыта Экономика — не трогаем факт/указанную в полях. */
+    if (card._econSheetOpen) return;
     var factEl = document.getElementById("cxFact");
     if (factEl) factEl.value = card.calcFactCost != null && card.calcFactCost !== "" ? String(card.calcFactCost) : "";
     var stEl = document.getElementById("cxStated");
@@ -1848,6 +1852,8 @@
     if (!list.length) return;
     var gen = cardOpenGen;
     var nick = card.nick;
+    /* card-econ-fact-h1: запоминаем seq — поздний ответ не должен переписать факт после refresh/Экономики. */
+    var seqAtStart = cardPriceSeq;
     var res = null;
     try {
       res = await liveCalc(list, {
@@ -1882,15 +1888,18 @@
       card._rawCostSource = "live";
       card._rawCostAtCoef = String(card.coef || "");
       card._awaitLiveRaw = false;
-      if (card.coefTouched || card.priceDirty) {
-        try { applyCardPpQuoteLocal_({}); } catch (eQ) {}
-      }
+      /* card-econ-fact-h1: только греем кэш сырья. Раньше apply при coefTouched/priceDirty
+         через ~20–30с (liveCalc) переписывал calcFactCost/econ — факт «прыгал» в карточке и Экономике. */
+      if (seqAtStart !== cardPriceSeq) return;
+      if (card._econSheetOpen) return;
     }
   }
 
   function applyCardPpQuoteLocal_(opts) {
     opts = opts || {};
     if (!(card && card.sheet === "ПП")) return null;
+    /* card-econ-fact-h1: заморозка факта, пока открыт лист Экономика. */
+    if (card._econSheetOpen && !opts.forceEcon) return card.econ ? { fact: card.econ, total: card.calcFactCost } : null;
     var overwriteStated = cardOverwriteStated_(opts);
     var list = cardBasketList_();
     if (!list.length) {
@@ -2013,6 +2022,16 @@
     if (!(total > 0) && !(cost > 0)) {
       card.priceDirty = false;
       return localQ;
+    }
+    /* card-econ-fact-h1: live-хвост refresh не должен переписать факт под открытой Экономикой. */
+    if (card._econSheetOpen && !opts.forceEcon) {
+      if (cost > 0) {
+        card._rawCost = cost;
+        card._rawCostSource = "live";
+        card._rawCostAtCoef = String(coef || "");
+      }
+      card.priceDirty = false;
+      return card.econ ? { fact: card.econ, total: card.calcFactCost } : localQ;
     }
     card.calcFactCost = total > 0 ? total : "";
     card.econ = q.fact || null;
@@ -3305,20 +3324,65 @@
   async function econ() {
     var onCard = !!(card && view === "card");
     if (onCard && card.sheet === "ПП") {
-      markCardPriceDirty_();
-      var qCard = await refreshCardPpPrice_({ force: true });
+      /* card-econ-fact-h1: не markDirty + не второй liveCalc + не paint после листа —
+         иначе тихий seed/повторный calc через ~30с меняли «Фактическую». */
+      card._econSheetOpen = true;
       var listE = cardBasketList_();
-      var resE = await liveCalc(listE, {
-        scheme: card.scheme || "RAW26",
-        coef: card.coef,
-        deliveriesN: monthN(card.deliveries),
-        forNew: 0
-      });
+      var factSnap = card.econ || null;
+      var linesSnap = [];
+      var costSnap = Number(card._rawCost) || 0;
+      if (!(costSnap > 0) || !factSnap) {
+        var qCard = await refreshCardPpPrice_({ force: true, overwriteStated: false });
+        factSnap = (qCard && qCard.fact) || card.econ || factSnap;
+        costSnap = Number(card._rawCost) || costSnap;
+      }
+      var resE = null;
+      try {
+        resE = await liveCalc(listE, {
+          scheme: card.scheme || "RAW26",
+          coef: card.coef,
+          deliveriesN: monthN(card.deliveries),
+          forNew: 0
+        });
+      } catch (eE) { resE = null; }
+      linesSnap = (resE && resE.lines) || [];
+      if (resE) {
+        var liveCost = P().recalcPpCostSum(resE, listE) || 0;
+        if (!(liveCost > 0)) liveCost = Number(resE.rawCost != null ? resE.rawCost : resE.cost) || 0;
+        if (liveCost > 0) {
+          card._rawCost = liveCost;
+          card._rawCostSource = "live";
+          costSnap = liveCost;
+        }
+        if (P().recalcPpFactCostSum) {
+          card._factRawCost = P().recalcPpFactCostSum(resE, listE) || costSnap;
+        }
+      }
+      if (!factSnap || !(Number(factSnap.factCost) > 0)) {
+        var packsE = P().packagesBynFromUCountsLocal_(card.packCounts || {});
+        var qE = P().quotePp({
+          scheme: card.scheme || "RAW26",
+          coef: card.coef,
+          deliveriesN: monthN(card.deliveries),
+          costSum: costSnap,
+          factCostSum: Number(card._factRawCost) || costSnap,
+          list: listE,
+          packagesByn: packsE,
+          fracRates: card.fracs || fracRates()
+        });
+        factSnap = qE.fact || factSnap;
+        if (factSnap) card.econ = factSnap;
+      }
+      var frozenFact = factSnap ? Object.assign({}, factSnap) : {};
+      var frozenStated = card.statedCost;
       sh().openSheet({
         title: "Экономика",
-        html: econHtml((qCard && qCard.fact) || (card.econ) || {}, (resE && resE.lines) || [], card.statedCost)
+        html: econHtml(frozenFact, linesSnap, frozenStated),
+        onClose: function () {
+          /* card-econ-fact-h1: снимаем заморозку при закрытии листа. */
+          if (card) card._econSheetOpen = false;
+        }
       });
-      paint();
       return;
     }
     var list = allItems();
