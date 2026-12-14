@@ -1129,7 +1129,8 @@ const AUTH_TABS_ORDERS = ["orderScreen", "clientsScreen", "subsScreen", "subDeta
 const AUTH_TAB_RULES = [
   // orders-pack2: #25 — завершение недели по отдельному доступу
   { re: /^(finishFullWeek[A-Za-z]*|getFinishWeekStatus|getWeekBannerState)$/i, tabs: ["finishWeekScreen"] },
-  { re: /^(getStats|getExpectedProfit|exportStats|listStatsStaff|saveStatsStaff|deleteStatsStaff|setStatsCutterEnabled|getStatsMonthSetup|saveStatsMonthMoney|saveStatsRoles)$/i, tabs: ["statsScreen"] },
+  /* stats-ads-expense-h1: get/save рекламы за месяц статистики (отдельная D1-таблица). */
+  { re: /^(getStats|getExpectedProfit|exportStats|listStatsStaff|saveStatsStaff|deleteStatsStaff|setStatsCutterEnabled|getStatsMonthSetup|saveStatsMonthMoney|saveStatsRoles|getStatsAdsExpense|saveStatsAdsExpense)$/i, tabs: ["statsScreen"] },
   { re: /^saveRetailPrices$/i, tabs: ["retailPriceScreen"] },
   { re: /^listPricePositions$/i, tabs: ["orderScreen", "retailPriceScreen", "clientsScreen", "priceScreen"] },
   {
@@ -1969,12 +1970,15 @@ async function handleAction_(action, params, env, url, ctx, request) {
   if (a === "unlockSubs") return unlockSubs_(params, actor, env);
   if (a === "repairPpAfkTrio") return repairPpAfkTrio_(params, env);
   if (a === "getStatsMonthSetup") return getStatsMonthSetup_(params, env);
+  /* stats-ads-expense-h1: реклама за месяц — только stats_ads_expense, подписки/заказы не трогаем. */
+  if (a === "getStatsAdsExpense") return getStatsAdsExpense_(params, env);
   if (a === "listCuttingStaff") return listCuttingStaff_(params, env);
   if (a === "saveCuttingCutter") return saveCuttingCutter_(params, env, ctx);
   if (a === "saveAssemblyAssembler") return saveAssemblyAssembler_(params, env, ctx);
   if (a === "saveAssemblyDry") return saveAssemblyDry_(params, env);
   if (a === "listCuttingWages") return listCuttingWages_(params, env);
   if (a === "saveStatsMonthMoney") return saveStatsMonthMoney_(params, env);
+  if (a === "saveStatsAdsExpense") return saveStatsAdsExpense_(params, env);
   if (a === "saveStatsRoles") return saveStatsRoles_(params, env);
   if (a === "listOwnerExpenses") return listOwnerExpenses_(params, env, actor);
   if (a === "saveOwnerExpense") return saveOwnerExpense_(params, env, actor);
@@ -2388,7 +2392,9 @@ async function handleActionInner_(action, params, env, url, ctx) {
         "moves-info-h1",
         "courier-req-h1",
         "settings-req-h1",
-        "tg-dates-msg-h1"
+        "tg-dates-msg-h1",
+        /* stats-ads-expense-h1: маркер деплоя превью */
+        "stats-ads-expense-h1"
       ]
         .filter(Boolean)
         .filter(function (m, i, a) {
@@ -4055,6 +4061,58 @@ async function saveStatsRoles_(params, env) {
   await put("cutter", params && params.cutterTgId, params && params.cutterName);
   await put("courier", params && params.courierTgId, params && params.courierName);
   return getStatsMonthSetup_({ month: month }, env);
+}
+
+/* stats-ads-expense-h1: отдельная таблица суммы рекламы за месяц статистики. */
+async function ensureStatsAdsExpense_(env) {
+  if (!env || !env.DB) return false;
+  if (env.__statsAdsReady) return true;
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS stats_ads_expense (" +
+      "month TEXT PRIMARY KEY, amount REAL NOT NULL DEFAULT 0, updated_at TEXT)"
+  ).run();
+  env.__statsAdsReady = true;
+  return true;
+}
+
+async function getStatsAdsExpense_(params, env) {
+  const month = String((params && (params.month || params.monthKey)) || "").slice(0, 7);
+  const empty = { status: "success", month: month, amount: null, entered: false };
+  if (!/^\d{4}-\d{2}$/.test(month)) return Object.assign({}, empty, { status: "error", message: "month" });
+  if (!env || !env.DB) return empty;
+  try {
+    await ensureStatsAdsExpense_(env);
+    const row = await env.DB.prepare("SELECT amount FROM stats_ads_expense WHERE month = ?").bind(month).first();
+    if (!row || row.amount == null) return empty;
+    return {
+      status: "success",
+      month: month,
+      amount: Math.round((Number(row.amount) || 0) * 100) / 100,
+      entered: true
+    };
+  } catch (eAdsGet) {
+    return empty;
+  }
+}
+
+async function saveStatsAdsExpense_(params, env) {
+  const month = String((params && (params.month || params.monthKey)) || "").slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(month)) return { status: "error", message: "month" };
+  if (!env || !env.DB) return { status: "error", message: "нет базы" };
+  await ensureStatsAdsExpense_(env);
+  const raw = params && params.amount;
+  /* stats-ads-expense-h1: пустое значение — удалить строку месяца (тесты тоже чистят так). */
+  if (raw === "" || raw == null) {
+    await env.DB.prepare("DELETE FROM stats_ads_expense WHERE month = ?").bind(month).run();
+    return getStatsAdsExpense_({ month: month }, env);
+  }
+  const amount = statsMoneyOrNull_(raw);
+  if (amount == null) return { status: "error", message: "amount" };
+  await env.DB.prepare(
+    "INSERT INTO stats_ads_expense (month, amount, updated_at) VALUES (?, ?, ?) " +
+      "ON CONFLICT(month) DO UPDATE SET amount = excluded.amount, updated_at = excluded.updated_at"
+  ).bind(month, amount, new Date().toISOString()).run();
+  return getStatsAdsExpense_({ month: month }, env);
 }
 
 function cutterDayWage_(G, P, N) {

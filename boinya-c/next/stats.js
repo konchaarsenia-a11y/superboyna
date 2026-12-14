@@ -151,6 +151,13 @@
     if (meta.stale) {
       html += '<article class="b-card" style="margin-bottom:12px"><p class="b-note">Бэкенд без среза факта, цифры могут быть старыми.</p></article>';
     }
+    /* stats-ads-expense-h1: реклама вычитается из итога прибыли на экране, формулы close не меняем. */
+    var adsAmount = meta.adsEntered ? Number(meta.adsAmount) || 0 : 0;
+    var adsPrevAmount = meta.prevAdsEntered ? Number(meta.prevAdsAmount) || 0 : 0;
+    var profitBase = closed ? closed.afterTax : (now ? now.profit : null);
+    var profitPrevBase = beforeClose ? beforeClose.afterTax : (before ? before.profit : null);
+    var profitShown = profitBase != null ? L().statsProfitAfterAds_(profitBase, adsAmount) : null;
+    var profitPrevShown = profitPrevBase != null ? L().statsProfitAfterAds_(profitPrevBase, adsPrevAmount) : null;
     html += '<article class="b-card"><p class="b-lbl" style="margin-top:0">Главное</p>';
     if (meta.compare) html += '<p class="b-note">' + esc(meta.compare) + "</p>";
     html += '<p class="b-note">Проценты справа показывают, насколько сумма отличается от этого отрезка</p>';
@@ -159,7 +166,7 @@
       html += line("Оборот", "нет данных") + line("Прибыль", "нет данных") + line("Себестоимость", "нет данных") + line("Доставки", "нет данных");
     } else {
       html += shelfMoney("Оборот", now.revenue, before ? before.revenue : null);
-      html += shelfMoney("Прибыль", closed ? closed.afterTax : now.profit, beforeClose ? beforeClose.afterTax : (before ? before.profit : null));
+      html += shelfMoney("Прибыль", profitShown, profitPrevShown);
       html += shelfMoney("Себестоимость", now.cost, before ? before.cost : null);
       html += shelfCount("Доставки", now.N, before ? before.N : null);
       if (roll && Number(roll.mailN) > 0) html += line("Из них почта", String(roll.mailN));
@@ -230,6 +237,15 @@
       html += '<p class="b-note">0,60 на доставку уже внутри валовой маржи, второй раз не прибавляется.</p>';
       html += line("Налог 20%", moneyText(closed.tax));
       html += line("Прибыль после налога", moneyText(closed.afterTax));
+      /* stats-ads-expense-h1: строка Реклама + итог за вычетом; ввод хранится в D1 stats_ads_expense. */
+      html += line("Реклама", meta.adsEntered ? moneyText(adsAmount) : "не введено");
+      html += line("Прибыль за вычетом рекламы", moneyText(profitShown));
+      html += '<p class="b-note">Реклама за месяц статистики. Сумма вычитается из прибыли после налога.</p>';
+      html += '<label class="b-field"><span class="b-field__label">Реклама, BYN</span>' +
+        '<input class="b-field__input" type="number" inputmode="decimal" step="0.01" min="0" id="statsAdsAmount" value="' +
+        esc(meta.adsEntered ? String(adsAmount) : "") + '"></label>';
+      html += '<div class="nx-actions" style="margin-top:8px">' +
+        '<button type="button" class="b-btn b-btn--sec" data-act="st-ads-save">Сохранить рекламу</button></div>';
     }
     html += "</article>";
     html += '<article class="b-card" style="margin-top:12px"><p class="b-lbl" style="margin-top:0">Сверка с расходами</p>';
@@ -406,6 +422,29 @@
     } catch (eS) { return null; }
   }
 
+  /* stats-ads-expense-h1: сумма рекламы из отдельной D1-таблицы. */
+  async function pullAds(month) {
+    if (!/^\d{4}-\d{2}$/.test(String(month || ""))) return null;
+    try {
+      return await api().apiGet({
+        action: "getStatsAdsExpense",
+        month: month,
+        _: String(Date.now())
+      }, { timeoutMs: 15000, cacheTtlMs: 0 });
+    } catch (eAds) { return null; }
+  }
+
+  function adsMeta_(pack, prevPack) {
+    pack = pack || {};
+    prevPack = prevPack || {};
+    return {
+      adsAmount: pack.entered ? Number(pack.amount) || 0 : 0,
+      adsEntered: !!pack.entered,
+      prevAdsAmount: prevPack.entered ? Number(prevPack.amount) || 0 : 0,
+      prevAdsEntered: !!prevPack.entered
+    };
+  }
+
   async function pullExpected(from, to) {
     var res = null;
     try {
@@ -463,7 +502,9 @@
         pullSetup(rangeBill),
         prevBill ? pullSetup(prevBill) : null,
         pullExpenses(rangeBill),
-        prevBill ? pullExpenses(prevBill) : null
+        prevBill ? pullExpenses(prevBill) : null,
+        pullAds(rangeBill),
+        prevBill ? pullAds(prevBill) : null
       ]);
       if (ticket !== loadGen || !document.getElementById("statsContainer")) return;
       var ranged = rangeGot[0];
@@ -474,6 +515,7 @@
         return;
       }
       var monthNow = rangeGot[2];
+      var rangeAds = adsMeta_(rangeGot[7], rangeGot[8]);
       paint(ranged, rangeGot[1], {
         title: L().statsFmtDay_(view.from) + "–" + L().statsFmtDay_(view.to),
         compare: rangeGot[1] ? compareCaption(rangePrev) : "",
@@ -485,7 +527,11 @@
         prevBillMonth: prevBill,
         expenses: rangeGot[5],
         prevExpenses: rangeGot[6],
-        rangeBills: true
+        rangeBills: true,
+        adsAmount: rangeAds.adsAmount,
+        adsEntered: rangeAds.adsEntered,
+        prevAdsAmount: rangeAds.prevAdsAmount,
+        prevAdsEntered: rangeAds.prevAdsEntered
       });
       return;
     }
@@ -495,13 +541,14 @@
     var prevBillMonth = prevWin ? String(prevWin.to || "").slice(0, 7) : "";
     var monthFirst = await pullMonth(mk, false);
     if (ticket !== loadGen || !document.getElementById("statsContainer")) return;
-    paintMonth(monthFirst, [monthFirst, null, null, null, null, null]);
+    paintMonth(monthFirst, [monthFirst, null, null, null, null, null, null, null]);
     function paintMonth(res, pack) {
       if (ticket !== loadGen || !document.getElementById("statsContainer")) return false;
       if (!res || res.status !== "success") return false;
       var resMonth = String(res.monthKey || "").trim();
       if (resMonth && /^\d{4}-\d{2}$/.test(resMonth) && resMonth !== mk) return false;
       if (view.mode !== "month" || ensureMonth() !== mk) return false;
+      var monthAds = adsMeta_(pack[6], pack[7]);
       paint(res, pack[1], {
         title: res.monthLabel || L().statsMonthLabelRu_(mk),
         compare: pack[1] ? compareCaption(prevWin) : "",
@@ -512,7 +559,11 @@
         billMonth: mk,
         prevBillMonth: prevBillMonth,
         expenses: pack[4],
-        prevExpenses: pack[5]
+        prevExpenses: pack[5],
+        adsAmount: monthAds.adsAmount,
+        adsEntered: monthAds.adsEntered,
+        prevAdsAmount: monthAds.prevAdsAmount,
+        prevAdsEntered: monthAds.prevAdsEntered
       });
       return true;
     }
@@ -522,7 +573,9 @@
       pullSetup(mk),
       prevBillMonth ? pullSetup(prevBillMonth) : null,
       pullExpenses(mk),
-      prevBillMonth ? pullExpenses(prevBillMonth) : null
+      prevBillMonth ? pullExpenses(prevBillMonth) : null,
+      pullAds(mk),
+      prevBillMonth ? pullAds(prevBillMonth) : null
     ]);
     if (ticket !== loadGen || !document.getElementById("statsContainer")) return;
     if (!paintMonth(got[0], got)) {
@@ -591,6 +644,33 @@
     load(opts);
   }
 
+  /* stats-ads-expense-h1: сохранить сумму рекламы за месяц счёта. */
+  async function saveAds() {
+    var bill = view.mode === "range" ? String(view.to || "").slice(0, 7) : ensureMonth();
+    if (!/^\d{4}-\d{2}$/.test(bill)) {
+      sh().toast("Нет месяца");
+      return;
+    }
+    var inp = document.getElementById("statsAdsAmount");
+    var raw = inp ? String(inp.value || "").trim() : "";
+    try {
+      var res = await api().apiPost({
+        action: "saveStatsAdsExpense",
+        month: bill,
+        amount: raw === "" ? "" : raw
+      });
+      if (!res || res.status !== "success") {
+        sh().toast((res && res.message) || "Не сохранилось");
+        return;
+      }
+      sh().toast(res.entered ? ("Реклама " + res.amount + " BYN") : "Реклама очищена");
+      delete cache[cacheKey()];
+      load({ force: true });
+    } catch (eSaveAds) {
+      sh().toast("Ошибка сохранения");
+    }
+  }
+
   function onAct(act) {
     if (act === "st-prev") { shift(-1); return true; }
     if (act === "st-next") { shift(1); return true; }
@@ -598,6 +678,7 @@
     if (act === "st-export") { exportTsv(); return true; }
     if (act === "st-range-open") { openRange(); return true; }
     if (act === "st-range") { range(); return true; }
+    if (act === "st-ads-save") { saveAds(); return true; }
     return false;
   }
 
