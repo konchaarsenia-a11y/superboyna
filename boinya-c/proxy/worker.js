@@ -14213,9 +14213,11 @@ async function overlayCourierByDate_(env, day, hit) {
       return !clientInAliasSet_(c, missedSet);
     });
   } catch (eMissOv) {}
-  // courier-moved-hide-h1: overlay обходил tombstone/moveEpoch — курьер видел уже перенесённых (Nesty)
+  // courier-moved-hide-h1: резать CAL-tomb по дате (как getCalendarMonthPeople).
+  // katyal-courier-keep-h1: НЕ day=Пн — weekday tomb/moveEpoch прятал живых с date_iso (___katyal__),
+  // тогда как календарь их показывал; перенесённые без date_iso уже отсекает merge.
   try {
-    list = await filterTombstonedClients_(env, day, list || [], { dateIso: iso });
+    list = await filterTombstonedClients_(env, "", list || [], { dateIso: iso });
   } catch (eTombOv) {}
   return Object.assign({}, hit, {
     clients: list,
