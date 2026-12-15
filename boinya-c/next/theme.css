@@ -680,6 +680,23 @@ a.nx-tel {
 }
 .nx-coef-interest__gap { white-space: nowrap; }
 
+/* price-basis-interest-h1: короткая метка интереса на прайсе / себесе */
+.nx-interest-chip {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--b-line);
+  color: var(--b-text-2);
+}
+.nx-interest-chip[data-tier="high"] { background: rgba(46, 160, 67, 0.18); color: var(--b-text); }
+.nx-interest-chip[data-tier="good"] { background: rgba(56, 139, 253, 0.16); color: var(--b-text); }
+.nx-interest-chip[data-tier="meh"] { background: rgba(210, 153, 34, 0.16); color: var(--b-text); }
+.nx-interest-chip[data-tier="bad"] { background: rgba(248, 81, 73, 0.14); color: var(--b-text); }
+.nx-interest-chip[data-tier="loss"] { background: rgba(248, 81, 73, 0.28); color: var(--b-text); font-weight: 700; }
+
 .mix-list .mix + .mix,
 .mix-list .mix + div,
 .mix-list div + .mix { margin-top: 6px; }

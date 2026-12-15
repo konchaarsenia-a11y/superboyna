@@ -99,6 +99,8 @@
       factCost: "", statedCost: "", calcFactCost: "", statedTouched: false,
       coef: PP_COEF_DEFAULT, scheme: "RAW26", coefSaved: false, coefTouched: false,
       priceDirty: false,
+      /* card-econ-fact-h1: флаг открытого листа Экономика (заморозка факта). */
+      _econSheetOpen: false,
       _awaitLiveRaw: false,
       _rawCost: null,
       _rawCostSource: "",
@@ -366,6 +368,7 @@
 
   function coefInterestBlock_(coef) {
     /* t516u-clients #9: всегда все 5 ступеней + разница в рублях. */
+    /* price-basis-interest-h1: шкала от фактического себеса (fact.rawCost / factRawCost). */
     var lib = root.BoinyaCoefInterest;
     if (!lib || !lib.html) return "";
     var fact = null;
@@ -376,8 +379,12 @@
       if (!(turn > 0) && fact && fact.factCost != null) turn = Number(fact.factCost) || 0;
     } else if (view === "calc" || seg === "calc") {
       fact = (price && price._lastFact) || null;
-      turn = Number(price && price.subTotal) || 0;
+      turn = Number(price && price.subTotal) || Number(price && price.fact) || 0;
       if (!(turn > 0) && fact && fact.factCost != null) turn = Number(fact.factCost) || 0;
+      /* price-basis-interest-h1: розница — оборот = сумма заказа, себес = факт. */
+      if (price && price.mode === "retail") {
+        turn = Number(price.fact) || turn;
+      }
     }
     if (!fact && !(turn > 0)) return "";
     if (fact && !fact.deliveriesN) {
@@ -397,7 +404,8 @@
     html += "</div>";
     html += field("cxCoef", shown, "свой, напр. 2.4", 'inputmode="decimal"');
     html += '<p class="b-note">По умолчанию 2.6. Свой: от 1 до 5, точка или запятая. Заготовки — быстрый выбор.</p>';
-    html += coefInterestBlock_(coef);
+    /* price-basis-interest-h1: якорь для живого обновления шкалы. */
+    html += '<div id="cxInterest">' + coefInterestBlock_(coef) + "</div>";
     return html;
   }
 
@@ -1118,6 +1126,8 @@
         '<button type="button" class="b-seg__item' + (retailNow.mode === "paid" ? " b-seg__item--on" : "") + '" data-act="cl-rdel" data-v="paid">Платная доставка</button>' +
         '<button type="button" class="b-seg__item' + (retailNow.mode === "free" ? " b-seg__item--on" : "") + '" data-act="cl-rdel" data-v="free">Без доставки</button></div>' +
         '<p class="b-note">' + esc(retailNow.note) + "</p>";
+      /* price-basis-interest-h1: шкала интереса в рознице от фактического себеса. */
+      html += '<div id="cxInterest">' + coefInterestBlock_(price.coef) + "</div>";
     }
     html += '<p class="b-lbl">Собаки</p><div class="b-seg">' +
       '<button type="button" class="b-seg__item' + (price.dogCount === 1 ? " b-seg__item--on" : "") + '" data-act="cl-dogs" data-n="1">1</button>' +
@@ -1543,11 +1553,15 @@
   function offerFromCost_(list, cost, res) {
     var nOffer = monthN(price.deliveriesN);
     var packagesByn = packagesBynNow();
+    /* price-basis-interest-h1: cost = себес в цене; factCostSum = факт. */
+    var factCostSum =
+      res && P().recalcPpFactCostSum ? P().recalcPpFactCostSum(res, list) : cost;
     var quote = P().quotePp({
       scheme: price.scheme,
       coef: price.coef,
       deliveriesN: nOffer,
       costSum: cost,
+      factCostSum: factCostSum,
       list: list,
       packagesByn: packagesByn,
       dogCount: price.dogCount,
@@ -1555,6 +1569,8 @@
       fracRates: fracRates(),
       note: price.note
     });
+    price._lastFact = quote.fact || null;
+    price.subTotal = null;
     var retail = eng().calcRetailBasketTotal(list, { deliveriesN: nOffer });
     var apiOk = !res || price.scheme !== "RAW26" || (P().raw26ApiFactUsable_ && P().raw26ApiFactUsable_(res, nOffer));
     var fact = apiOk && res ? P().raw26ApiFactPrice_(res) : 0;
@@ -1567,6 +1583,7 @@
       retailTotal: retail.total,
       scheme: price.scheme
     });
+    price.subTotal = sub;
     var message = P().offerMessage({
       scheme: price.scheme,
       mode: "pp",
@@ -1639,6 +1656,8 @@
 
   function paintCardPriceFields_() {
     if (!(card && view === "card")) return;
+    /* card-econ-fact-h1: пока открыта Экономика — не трогаем факт/указанную в полях. */
+    if (card._econSheetOpen) return;
     var factEl = document.getElementById("cxFact");
     if (factEl) factEl.value = card.calcFactCost != null && card.calcFactCost !== "" ? String(card.calcFactCost) : "";
     var stEl = document.getElementById("cxStated");
@@ -1833,6 +1852,8 @@
     if (!list.length) return;
     var gen = cardOpenGen;
     var nick = card.nick;
+    /* card-econ-fact-h1: запоминаем seq — поздний ответ не должен переписать факт после refresh/Экономики. */
+    var seqAtStart = cardPriceSeq;
     var res = null;
     try {
       res = await liveCalc(list, {
@@ -1857,21 +1878,28 @@
       card._costIncomplete = false;
       cost = P().recalcPpCostSum(res, list) || 0;
       if (!(cost > 0)) cost = Number(res.rawCost != null ? res.rawCost : res.cost) || 0;
+      /* price-basis-interest-h1: факт для шкалы интереса на карточке. */
+      if (P().recalcPpFactCostSum) {
+        card._factRawCost = P().recalcPpFactCostSum(res, list) || cost;
+      }
     }
     if (cost > 0) {
       card._rawCost = cost;
       card._rawCostSource = "live";
       card._rawCostAtCoef = String(card.coef || "");
       card._awaitLiveRaw = false;
-      if (card.coefTouched || card.priceDirty) {
-        try { applyCardPpQuoteLocal_({}); } catch (eQ) {}
-      }
+      /* card-econ-fact-h1: только греем кэш сырья. Раньше apply при coefTouched/priceDirty
+         через ~20–30с (liveCalc) переписывал calcFactCost/econ — факт «прыгал» в карточке и Экономике. */
+      if (seqAtStart !== cardPriceSeq) return;
+      if (card._econSheetOpen) return;
     }
   }
 
   function applyCardPpQuoteLocal_(opts) {
     opts = opts || {};
     if (!(card && card.sheet === "ПП")) return null;
+    /* card-econ-fact-h1: заморозка факта, пока открыт лист Экономика. */
+    if (card._econSheetOpen && !opts.forceEcon) return card.econ ? { fact: card.econ, total: card.calcFactCost } : null;
     var overwriteStated = cardOverwriteStated_(opts);
     var list = cardBasketList_();
     if (!list.length) {
@@ -1898,6 +1926,7 @@
       coef: coef,
       deliveriesN: nDel,
       costSum: cost,
+      factCostSum: Number(card._factRawCost) || cost,
       list: list,
       packagesByn: packagesByn,
       fracRates: card.fracs || fracRates()
@@ -1962,6 +1991,9 @@
     if (res) {
       cost = P().recalcPpCostSum(res, list) || 0;
       if (!(cost > 0)) cost = Number(res.rawCost != null ? res.rawCost : res.cost) || 0;
+      if (P().recalcPpFactCostSum) {
+        card._factRawCost = P().recalcPpFactCostSum(res, list) || cost;
+      }
     }
     if (cost > 0) {
       card._rawCost = cost;
@@ -1980,6 +2012,7 @@
       coef: coef,
       deliveriesN: nDel,
       costSum: cost,
+      factCostSum: Number(card._factRawCost) || cost,
       list: list,
       packagesByn: packagesByn,
       fracRates: card.fracs || fracRates()
@@ -1989,6 +2022,16 @@
     if (!(total > 0) && !(cost > 0)) {
       card.priceDirty = false;
       return localQ;
+    }
+    /* card-econ-fact-h1: live-хвост refresh не должен переписать факт под открытой Экономикой. */
+    if (card._econSheetOpen && !opts.forceEcon) {
+      if (cost > 0) {
+        card._rawCost = cost;
+        card._rawCostSource = "live";
+        card._rawCostAtCoef = String(coef || "");
+      }
+      card.priceDirty = false;
+      return card.econ ? { fact: card.econ, total: card.calcFactCost } : localQ;
     }
     card.calcFactCost = total > 0 ? total : "";
     card.econ = q.fact || null;
@@ -2031,23 +2074,39 @@
     // copy-compose-btn-h1: не вставляем вторую «Копировать» — только dock
   }
 
+  function paintInterestLive_() {
+    /* price-basis-interest-h1: обновить шкалу без полного paint. */
+    var box = document.getElementById("cxInterest");
+    if (!box) return;
+    box.innerHTML = coefInterestBlock_(price.coef);
+  }
+
   // calc-cost-tab-h1: себес без наценки; доставка внутри quoteCostTab_ всегда 9 (N=1)
+  // price-basis-interest-h1: вкладка Себес — фактический себес (не себес в цене).
   async function buildCostOffer(list) {
     if (!price.packsManual) syncAutoPacks_();
     var cost = 0;
-    if (Number(price._cost) > 0 && price._costKey === basketCostKey_(list)) {
-      cost = Number(price._cost);
+    var res = null;
+    if (Number(price._factCost) > 0 && price._factCostKey === basketCostKey_(list)) {
+      cost = Number(price._factCost);
     } else {
-      var res = await liveCalc(list, {
+      res = await liveCalc(list, {
         scheme: price.scheme,
         coef: price.coef,
         deliveriesN: 1,
         forNew: 1,
         mode: "pp"
       });
-      cost = res ? P().recalcPpCostSum(res, list) : (Number(price._cost) || 0);
+      cost = res && P().recalcPpFactCostSum
+        ? P().recalcPpFactCostSum(res, list)
+        : (res ? P().recalcPpCostSum(res, list) : (Number(price._factCost) || 0));
       if (cost > 0) {
-        price._cost = cost;
+        price._factCost = cost;
+        price._factCostKey = basketCostKey_(list);
+      }
+      var priceBasis = res ? P().recalcPpCostSum(res, list) : 0;
+      if (priceBasis > 0) {
+        price._cost = priceBasis;
         price._costKey = basketCostKey_(list);
       }
     }
@@ -2082,7 +2141,21 @@
       if (seq !== ppMsgSeq || seg !== "calc" || price.mode !== "retail") return;
       price.fact = local.total;
       price.message = P().composeRetailClientMessage(list, local.total, price.note);
+      /* price-basis-interest-h1: факт-себес корзины для шкалы интереса в рознице. */
+      try {
+        var resR = await liveCalc(list, { scheme: "RAW26", coef: price.coef, deliveriesN: 1, forNew: 1, mode: "pp" });
+        var factRaw = resR && P().recalcPpFactCostSum ? P().recalcPpFactCostSum(resR, list) : 0;
+        var recoverR = P().recoverBynFromBasketLocal_ ? P().recoverBynFromBasketLocal_(list) : 0;
+        price._lastFact = {
+          rawCost: factRaw,
+          recoverByn: recoverR,
+          deliveriesN: 1,
+          packagesByn: Number(local.packagesByn) || 0,
+          factCost: local.total
+        };
+      } catch (eInt) {}
       paintMessage(price.message);
+      paintInterestLive_();
       return;
     }
     if (Number(price._cost) > 0 && price._costKey === basketCostKey_(list)) {
@@ -2092,6 +2165,7 @@
         price.fact = quick.sub;
         price.message = quick.message;
         paintMessage(quick.message);
+        paintInterestLive_();
       }
     }
     var built = await buildPpOffer(list);
@@ -2101,6 +2175,7 @@
     price.fact = built.sub;
     price.message = built.message;
     paintMessage(built.message);
+    paintInterestLive_();
   }
 
   async function compose() {
@@ -3249,20 +3324,65 @@
   async function econ() {
     var onCard = !!(card && view === "card");
     if (onCard && card.sheet === "ПП") {
-      markCardPriceDirty_();
-      var qCard = await refreshCardPpPrice_({ force: true });
+      /* card-econ-fact-h1: не markDirty + не второй liveCalc + не paint после листа —
+         иначе тихий seed/повторный calc через ~30с меняли «Фактическую». */
+      card._econSheetOpen = true;
       var listE = cardBasketList_();
-      var resE = await liveCalc(listE, {
-        scheme: card.scheme || "RAW26",
-        coef: card.coef,
-        deliveriesN: monthN(card.deliveries),
-        forNew: 0
-      });
+      var factSnap = card.econ || null;
+      var linesSnap = [];
+      var costSnap = Number(card._rawCost) || 0;
+      if (!(costSnap > 0) || !factSnap) {
+        var qCard = await refreshCardPpPrice_({ force: true, overwriteStated: false });
+        factSnap = (qCard && qCard.fact) || card.econ || factSnap;
+        costSnap = Number(card._rawCost) || costSnap;
+      }
+      var resE = null;
+      try {
+        resE = await liveCalc(listE, {
+          scheme: card.scheme || "RAW26",
+          coef: card.coef,
+          deliveriesN: monthN(card.deliveries),
+          forNew: 0
+        });
+      } catch (eE) { resE = null; }
+      linesSnap = (resE && resE.lines) || [];
+      if (resE) {
+        var liveCost = P().recalcPpCostSum(resE, listE) || 0;
+        if (!(liveCost > 0)) liveCost = Number(resE.rawCost != null ? resE.rawCost : resE.cost) || 0;
+        if (liveCost > 0) {
+          card._rawCost = liveCost;
+          card._rawCostSource = "live";
+          costSnap = liveCost;
+        }
+        if (P().recalcPpFactCostSum) {
+          card._factRawCost = P().recalcPpFactCostSum(resE, listE) || costSnap;
+        }
+      }
+      if (!factSnap || !(Number(factSnap.factCost) > 0)) {
+        var packsE = P().packagesBynFromUCountsLocal_(card.packCounts || {});
+        var qE = P().quotePp({
+          scheme: card.scheme || "RAW26",
+          coef: card.coef,
+          deliveriesN: monthN(card.deliveries),
+          costSum: costSnap,
+          factCostSum: Number(card._factRawCost) || costSnap,
+          list: listE,
+          packagesByn: packsE,
+          fracRates: card.fracs || fracRates()
+        });
+        factSnap = qE.fact || factSnap;
+        if (factSnap) card.econ = factSnap;
+      }
+      var frozenFact = factSnap ? Object.assign({}, factSnap) : {};
+      var frozenStated = card.statedCost;
       sh().openSheet({
         title: "Экономика",
-        html: econHtml((qCard && qCard.fact) || (card.econ) || {}, (resE && resE.lines) || [], card.statedCost)
+        html: econHtml(frozenFact, linesSnap, frozenStated),
+        onClose: function () {
+          /* card-econ-fact-h1: снимаем заморозку при закрытии листа. */
+          if (card) card._econSheetOpen = false;
+        }
       });
-      paint();
       return;
     }
     var list = allItems();
@@ -3272,8 +3392,18 @@
     var nDel = monthN(price.deliveriesN);
     var res = await liveCalc(list, { scheme: scheme, coef: coef, deliveriesN: nDel, forNew: 1 });
     var cost = res ? P().recalcPpCostSum(res, list) : 0;
+    var factSum = res && P().recalcPpFactCostSum ? P().recalcPpFactCostSum(res, list) : cost;
     var packagesByn = P().packagesBynFromUCountsLocal_(packCountsForApi_());
-    var q = P().quotePp({ scheme: scheme, coef: coef, deliveriesN: nDel, costSum: cost, list: list, packagesByn: packagesByn, fracRates: price.fracs || fracRates() });
+    var q = P().quotePp({
+      scheme: scheme,
+      coef: coef,
+      deliveriesN: nDel,
+      costSum: cost,
+      factCostSum: factSum,
+      list: list,
+      packagesByn: packagesByn,
+      fracRates: price.fracs || fracRates()
+    });
     sh().openSheet({
       title: "Экономика",
       html: econHtml(q.fact || {}, (res && res.lines) || [], "")

@@ -80,6 +80,31 @@
         current: t.id === current
       };
     });
+    /* card-econ-fact-h1: плюс сверх текущей ступени и дефицит до следующей выше. */
+    var order = ["loss", "bad", "meh", "good", "high"];
+    var idx = order.indexOf(current);
+    if (idx < 0) idx = 2;
+    var curTier = rows.filter(function (t) { return t.id === current; })[0];
+    var nextTier = idx < order.length - 1
+      ? rows.filter(function (t) { return t.id === order[idx + 1]; })[0]
+      : null;
+    var aboveRub = 0;
+    var abovePct = 0;
+    if (curTier && curTier.pct != null) {
+      aboveRub = round2(Math.max(0, clean - curTier.needRub));
+      abovePct = turn > 0 ? round2((aboveRub / turn) * 100) : 0;
+    } else if (current === "loss") {
+      aboveRub = clean < 0 ? 0 : round2(clean);
+      abovePct = turn > 0 ? round2((aboveRub / turn) * 100) : 0;
+    }
+    var needNextRub = 0;
+    var needNextPct = 0;
+    var nextPct = null;
+    if (nextTier && nextTier.pct != null) {
+      nextPct = nextTier.pct;
+      needNextRub = round2(Math.max(0, nextTier.needRub - clean));
+      needNextPct = turn > 0 ? round2((needNextRub / turn) * 100) : 0;
+    }
     return {
       turnover: turn,
       cost: cost,
@@ -87,16 +112,25 @@
       pct: pct,
       goalRub: goalRub,
       current: current,
-      tiers: rows
+      tiers: rows,
+      aboveRub: aboveRub,
+      abovePct: abovePct,
+      needNextRub: needNextRub,
+      needNextPct: needNextPct,
+      nextPct: nextPct
     };
   }
 
+  /**
+   * card-econ-fact-h1: без ярлыков «интерес»; метрики + плюс сверх ступени / нехватка до следующей.
+   * Пороги 40/30/15/0 не меняем.
+   */
   function html(turnover, costOrFact, escFn) {
     var esc = typeof escFn === "function" ? escFn : function (s) { return String(s == null ? "" : s); };
     var a = analyze(turnover, costOrFact);
     if (!(a.turnover > 0) && !(a.cost > 0)) return "";
     var out = '<div class="nx-coef-interest" data-tier="' + esc(a.current) + '">';
-    out += '<p class="b-lbl">Выгода за месяц</p>';
+    out += '<p class="b-lbl">Маржа за месяц</p>';
     out +=
       '<p class="b-note">Чистыми ' +
       esc(String(a.clean)) +
@@ -104,27 +138,50 @@
       esc(String(a.pct)) +
       "%). Цель 30% = " +
       esc(String(a.goalRub)) +
-      " р. Себес от коэффа не зависит.</p>";
-    out += '<ul class="nx-coef-interest__list">';
-    a.tiers.forEach(function (t) {
+      " р.</p>";
+    out += '<p class="b-note">Сверх текущей ступени: +' +
+      esc(String(a.aboveRub)) +
+      " р (" +
+      esc(String(a.abovePct)) +
+      "%).</p>";
+    if (a.nextPct != null) {
       out +=
-        '<li class="nx-coef-interest__row' +
-        (t.current ? " nx-coef-interest__row--on" : "") +
-        '"><span class="nx-coef-interest__name">' +
-        esc(t.label) +
-        (t.pct != null ? " ≥" + t.pct + "%" : " &lt;0") +
-        '</span><span class="nx-coef-interest__gap">' +
-        esc(t.gapLabel) +
-        "</span></li>";
-    });
-    out += "</ul></div>";
+        '<p class="b-note">До следующей (≥' +
+        esc(String(a.nextPct)) +
+        "%): ещё " +
+        esc(String(a.needNextRub)) +
+        " р (" +
+        esc(String(a.needNextPct)) +
+        "%).</p>";
+    } else {
+      out += '<p class="b-note">Выше ступени нет.</p>';
+    }
+    out += "</div>";
     return out;
+  }
+
+  /**
+   * price-basis-interest-h1 / card-econ-fact-h1: короткая метка без слов «интерес».
+   * Цена позиции против себеса → чистые % и ступень data-tier.
+   */
+  function shortChip_(price, factCost, escFn) {
+    var esc = typeof escFn === "function" ? escFn : function (s) { return String(s == null ? "" : s); };
+    var a = analyze(price, factCost);
+    if (!(a.turnover > 0) && !(a.cost > 0)) return "";
+    return (
+      '<span class="nx-interest-chip" data-tier="' +
+      esc(a.current) +
+      '">' +
+      esc(String(a.pct)) +
+      "%</span>"
+    );
   }
 
   return {
     TIERS: TIERS,
     monthVariableCost_: monthVariableCost_,
     analyze: analyze,
-    html: html
+    html: html,
+    shortChip_: shortChip_
   };
 });
