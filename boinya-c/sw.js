@@ -3,10 +3,10 @@
  * ВАЖНО: next.html / next/*.js / bridge / config — только сеть (no-store).
  * Старый cache-first + ignoreSearch залипал на мёртвом JS → delete/move / PP coef «не работают».
  */
-/* card-econ-fact-h1: VER lock sync with next.html */
-const SW_VER = "boinya-c-sw-v18-71125482"; /* card-econ-fact-h1 */
-const SHELL = "boinya-c-shell-v18-71125482"; /* card-econ-fact-h1 */
-const API_CACHE = "boinya-c-api-v18-71125482"; /* card-econ-fact-h1 */
+/* multi-day-cut-h1: VER lock sync with next.html */
+const SW_VER = "boinya-c-sw-v18-71125483"; /* multi-day-cut-h1 */
+const SHELL = "boinya-c-shell-v18-71125483"; /* multi-day-cut-h1 */
+const API_CACHE = "boinya-c-api-v18-71125483"; /* multi-day-cut-h1 */
 
 const PRECACHE = ["./sw.js"];
 

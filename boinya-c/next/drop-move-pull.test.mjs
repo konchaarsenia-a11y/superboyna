@@ -40,6 +40,6 @@ test("#26 нет materialize/pull UI", () => {
   assert.doesNotMatch(weekSrc, /data-act="wpull"/);
 });
 
-test("cache bump v71125482", () => {
-  assert.match(nextHtml, /v=71125482/);
+test("cache bump v71125483", () => {
+  assert.match(nextHtml, /v=71125483/);
 });

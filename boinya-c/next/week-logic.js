@@ -1393,6 +1393,158 @@
     }).join(" · ");
   }
 
+  /* multi-day-cut-h1: ISO дата Europe/Minsk + offset дней (календарь, не TZ устройства). */
+  function minskIsoDate_(offsetDays, now) {
+    var base = now ? new Date(now) : new Date();
+    try {
+      var parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Europe/Minsk",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).formatToParts(base);
+      var y = "", mo = "", da = "";
+      parts.forEach(function (p) {
+        if (p.type === "year") y = p.value;
+        if (p.type === "month") mo = p.value;
+        if (p.type === "day") da = p.value;
+      });
+      if (y && mo && da) base = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(da)));
+    } catch (eTz) {}
+    base.setUTCDate(base.getUTCDate() + (Number(offsetDays) || 0));
+    function pad(n) { return n < 10 ? "0" + n : String(n); }
+    return base.getUTCFullYear() + "-" + pad(base.getUTCMonth() + 1) + "-" + pad(base.getUTCDate());
+  }
+
+  function countSlotIso_(it) {
+    if (!it) return "";
+    var iso = String(it.dateIso || "").slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+    var raw = String(it.date || "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw.slice(0, 10);
+    var m = raw.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+    if (m) {
+      function pad(n) { n = Number(n); return n < 10 ? "0" + n : String(n); }
+      return m[3] + "-" + pad(m[2]) + "-" + pad(m[1]);
+    }
+    return "";
+  }
+
+  /**
+   * multi-day-cut-h1: слот Цеха под «сегодня/завтра», когда календарное имя дня
+   * уже указывает на следующую неделю, а лист недели ещё не закрыт.
+   * forceSmartDay (offset 0/1) сохраняется — меняется только оракул имени слота.
+   */
+  function resolveCehSmartDay_(opts) {
+    opts = opts || {};
+    var calendarName = String(opts.calendarName || "");
+    var targetIso = String(opts.targetIso || "").slice(0, 10);
+    var todayIso = String(opts.todayIso || targetIso || "").slice(0, 10);
+    var items = opts.counts || [];
+    if (!calendarName) return "";
+    if (!items.length || !targetIso) return calendarName;
+
+    var i, iso, day;
+    for (i = 0; i < items.length; i++) {
+      iso = countSlotIso_(items[i]);
+      day = String((items[i] && items[i].day) || "");
+      if (iso && iso === targetIso && day) return day;
+    }
+
+    var best = "";
+    var bestDist = Infinity;
+    for (i = 0; i < items.length; i++) {
+      iso = countSlotIso_(items[i]);
+      day = String((items[i] && items[i].day) || "");
+      if (!iso || !day) continue;
+      if (iso < todayIso) continue;
+      var t = Date.parse(targetIso + "T00:00:00Z");
+      var s = Date.parse(iso + "T00:00:00Z");
+      if (!isFinite(t) || !isFinite(s)) continue;
+      var dist = Math.abs(s - t);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = day;
+      }
+    }
+    return best || calendarName;
+  }
+
+  /* multi-day-cut-h1: дни после выбранного (вт+ср+чт…), без смены заказов/дат. */
+  function followingWeekDays_(primary, weekDays) {
+    var all = weekDays && weekDays.length ? weekDays : WEEK;
+    var idx = all.indexOf(primary);
+    if (idx < 0) return [];
+    return all.slice(idx + 1);
+  }
+
+  function mergeCutItemsByName_(lists) {
+    var map = Object.create(null);
+    var order = [];
+    (lists || []).forEach(function (items) {
+      (items || []).forEach(function (it) {
+        var key = String((it && it.name) || "").trim().toUpperCase();
+        if (!key) return;
+        if (!map[key]) {
+          map[key] = Object.assign({}, it);
+          map[key].dry = Number(it.dry) || 0;
+          map[key].raw = Number(it.raw) || 0;
+          order.push(key);
+          return;
+        }
+        map[key].dry = (Number(map[key].dry) || 0) + (Number(it.dry) || 0);
+        map[key].raw = (Number(map[key].raw) || 0) + (Number(it.raw) || 0);
+        if (Array.isArray(it.sizes) && it.sizes.length) {
+          map[key].sizes = (map[key].sizes || []).concat(it.sizes);
+        }
+      });
+    });
+    return order.map(function (k) { return map[k]; });
+  }
+
+  function mergeAsmClientsByName_(lists) {
+    var map = Object.create(null);
+    var order = [];
+    (lists || []).forEach(function (clients) {
+      (clients || []).forEach(function (c) {
+        var key = String((c && (c.name || c.nick)) || "").trim().toUpperCase();
+        if (!key) return;
+        if (!map[key]) {
+          map[key] = Object.assign({}, c);
+          map[key].basket = Array.isArray(c.basket) ? c.basket.map(function (g) { return Object.assign({}, g); }) : [];
+          order.push(key);
+          return;
+        }
+        var dst = map[key];
+        var bag = Number(dst.bags != null ? dst.bags : dst.packCount) || 0;
+        var addBag = Number(c.bags != null ? c.bags : c.packCount) || 0;
+        if (addBag) {
+          dst.bags = bag + addBag;
+          dst.packCount = bag + addBag;
+        }
+        (c.basket || []).forEach(function (g) {
+          var gName = String((g && (g.name || g.main)) || "").trim().toUpperCase();
+          var hit = null;
+          for (var i = 0; i < dst.basket.length; i++) {
+            if (String((dst.basket[i].name || dst.basket[i].main) || "").trim().toUpperCase() === gName) {
+              hit = dst.basket[i];
+              break;
+            }
+          }
+          var val = Number(g && (g.val != null ? g.val : g.value)) || 0;
+          if (!hit) {
+            dst.basket.push(Object.assign({}, g));
+            return;
+          }
+          var cur = Number(hit.val != null ? hit.val : hit.value) || 0;
+          hit.val = cur + val;
+          hit.value = hit.val;
+        });
+      });
+    });
+    return order.map(function (k) { return map[k]; });
+  }
+
   return {
     WEEK: WEEK,
     FULL_FROM: FULL_FROM,
@@ -1450,6 +1602,13 @@
     NOTIFY_DEFAULTS: NOTIFY_DEFAULTS,
     notifyOverride: notifyOverride,
     basketLine: basketLine,
+    /* multi-day-cut-h1 */
+    minskIsoDate_: minskIsoDate_,
+    countSlotIso_: countSlotIso_,
+    resolveCehSmartDay_: resolveCehSmartDay_,
+    followingWeekDays_: followingWeekDays_,
+    mergeCutItemsByName_: mergeCutItemsByName_,
+    mergeAsmClientsByName_: mergeAsmClientsByName_,
     /* courier-req-h1 / settings-req-h1 */
     defaultPayRequisitesTemplate: defaultPayRequisitesTemplate,
     fillPayRequisitesTemplate: fillPayRequisitesTemplate,

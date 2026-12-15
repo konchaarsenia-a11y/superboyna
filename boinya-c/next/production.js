@@ -38,6 +38,10 @@
   var warehouses = [];
   var couriersN = 1;
   var payTplCache = { text: "", at: 0 }; /* courier-req-h1 */
+  /* multi-day-cut-h1: кэш слотов недели для оракула дня + доп. дни объёма. */
+  var cehDayCounts = [];
+  var cutExtraDays = [];
+  var asmExtraDays = [];
 
   function sh() { return root.BoinyaShell; }
   function api() { return root.BoinyaApi; }
@@ -46,6 +50,7 @@
   function price() { return root.BoinyaPrice; }
   function eng() { return root.BoinyaOrderEngine; }
   function maps() { return root.CourierMaps; }
+  function wl() { return root.BoinyaWeekLogic; }
   function esc(s) { return sh().esc(s); }
 
   function shownProduct_(raw) {
@@ -300,15 +305,53 @@
   }
 
   /* ceh-pack-h1.8: при входе во вкладку — Нарезка=завтра, Сборка/Курьер=сегодня (как legacy forceSmart). */
+  /* multi-day-cut-h1: offset тот же; имя слота через resolveCehSmartDay_ (не календарный Пн следующей недели). */
   function forceSmartDay(kind) {
-    if (kind === "cut") {
-      var cutDay = weekday(1);
-      rememberDay("cut", cutDay);
-      return cutDay;
+    var offset = kind === "cut" ? 1 : 0;
+    var cal = weekday(offset);
+    var logic = wl();
+    var day = cal;
+    if (logic && logic.resolveCehSmartDay_) {
+      day = logic.resolveCehSmartDay_({
+        calendarName: cal,
+        targetIso: logic.minskIsoDate_ ? logic.minskIsoDate_(offset) : "",
+        todayIso: logic.minskIsoDate_ ? logic.minskIsoDate_(0) : "",
+        counts: cehDayCounts
+      }) || cal;
     }
-    var opsDay = weekday(0);
-    rememberDay("route", opsDay);
-    return opsDay;
+    if (kind === "cut") {
+      rememberDay("cut", day);
+      return day;
+    }
+    rememberDay("route", day);
+    return day;
+  }
+
+  function loadExtraDays(kind) {
+    var raw = lsGet(kind === "cut" ? "opsCutExtraDays" : "opsAsmExtraDays");
+    try {
+      var arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.filter(Boolean) : [];
+    } catch (eJ) { return []; }
+  }
+
+  function saveExtraDays(kind, list) {
+    var key = kind === "cut" ? "opsCutExtraDays" : "opsAsmExtraDays";
+    try { lsSet(key, JSON.stringify(list || [])); } catch (eS) {}
+    if (kind === "cut") cutExtraDays = list || [];
+    else asmExtraDays = list || [];
+  }
+
+  function selectedOpsDays(primary, kind) {
+    var extras = kind === "cut" ? cutExtraDays : asmExtraDays;
+    if (!extras || !extras.length) extras = loadExtraDays(kind);
+    var logic = wl();
+    var allowed = logic && logic.followingWeekDays_ ? logic.followingWeekDays_(primary, days()) : [];
+    var out = [primary];
+    (extras || []).forEach(function (d) {
+      if (allowed.indexOf(d) >= 0 && out.indexOf(d) < 0) out.push(d);
+    });
+    return out;
   }
 
   function rememberDay(kind, day) {
@@ -341,7 +384,25 @@
     var opts = days().map(function (d) {
       return '<option value="' + esc(d) + '"' + (d === value ? " selected" : "") + ">" + esc(d) + "</option>";
     }).join("");
-    return '<label class="b-field"><span class="b-note">День</span><select class="b-field__input" id="' + id + '">' + opts + "</select></label>";
+    var kind = id === "nxCutDay" ? "cut" : (id === "nxAsmDay" ? "pack" : "");
+    var html = '<label class="b-field"><span class="b-note">День</span><select class="b-field__input" id="' + id + '">' + opts + "</select></label>";
+    /* multi-day-cut-h1: доп. дни только для нарезки/сборки — суммарный объём, даты доставок не трогаем. */
+    if (kind) html += extraDaysFieldHtml(kind, value);
+    return html;
+  }
+
+  function extraDaysFieldHtml(kind, primary) {
+    var logic = wl();
+    var follow = logic && logic.followingWeekDays_ ? logic.followingWeekDays_(primary, days()) : [];
+    if (!follow.length) return "";
+    var extras = kind === "cut" ? cutExtraDays : asmExtraDays;
+    if (!extras || !extras.length) extras = loadExtraDays(kind === "cut" ? "cut" : "pack");
+    var chips = follow.map(function (d) {
+      var on = extras.indexOf(d) >= 0;
+      return '<label class="nx-check" style="margin-right:10px"><input type="checkbox" data-act="pr-extra-day" data-kind="' +
+        (kind === "cut" ? "cut" : "pack") + '" data-day="' + esc(d) + '"' + (on ? " checked" : "") + "> " + esc(d) + "</label>";
+    }).join("");
+    return '<div class="b-note" style="margin-top:8px" data-multi-day-cut="1">Ещё дни (сумма объёма): ' + chips + "</div>";
   }
 
   function flagOn(v) {
@@ -555,6 +616,10 @@
   function warm() {
     var get = api() && api().apiGet;
     if (!get) return;
+    /* multi-day-cut-h1: слоты недели для resolveCehSmartDay_ (стык недель → Будущая, не Пн листа). */
+    get({ action: "getWeekDayCounts" }, { timeoutMs: 12000, cacheTtlMs: 20000 }).then(function (res) {
+      if (res && Array.isArray(res.items)) cehDayCounts = res.items;
+    }).catch(function () {});
     var cutDay = dayOf("cut");
     var opsDay = dayOf("route");
     if (!warmFresh(warmCut, cutDay)) {
@@ -623,7 +688,10 @@
     if (ticket == null) ticket = showTicket;
     attempt = Number(attempt) || 0;
     var day = currentDay("nxCutDay", "cut");
-    if (warmFresh(warmCut, day)) {
+    cutExtraDays = loadExtraDays("cut");
+    var dayList = selectedOpsDays(day, "cut");
+    var warmKey = dayList.join("|");
+    if (dayList.length === 1 && warmFresh(warmCut, day)) {
       var cached = warmCut.res;
       // ceh-pack-h1.8: calendar-stub в warm не считаем готовыми данными.
       if (!(cached && cached.fromCalendar && !cached.fromGas && !cached.fromOrders)) {
@@ -637,10 +705,18 @@
     }
     var res = null;
     try {
-      res = await api().apiGet(
-        { action: "getCutting", day: day },
-        { timeoutMs: 28000, cacheTtlMs: attempt ? 0 : 8000 }
-      );
+      /* multi-day-cut-h1: параллельно getCutting по выбранным дням, сумма объёмов. */
+      var parts = await Promise.all(dayList.map(function (d) {
+        return api().apiGet(
+          { action: "getCutting", day: d },
+          { timeoutMs: 28000, cacheTtlMs: attempt ? 0 : 8000 }
+        );
+      }));
+      res = parts[0] || null;
+      if (dayList.length > 1 && wl() && wl().mergeCutItemsByName_) {
+        var mergedItems = wl().mergeCutItemsByName_(parts.map(function (p) { return (p && p.items) || []; }));
+        res = Object.assign({}, res || { status: "success" }, { items: mergedItems, multiDays: dayList.slice() });
+      }
     } catch (e) {
       if (liveSeg(ticket, "cut")) {
         sh().toast("Не обновилось");
@@ -648,7 +724,7 @@
       }
       return;
     }
-    if (res && res.fromCalendar && !res.fromGas && !res.fromOrders) {
+    if (res && res.fromCalendar && !res.fromGas && !res.fromOrders && dayList.length === 1) {
       // ceh-pack-h1.8 + ceh-pack-h1.23: stub не кладём в warm; ретрай, иначе экран пустой.
       if (liveSeg(ticket, "cut")) sh().toast("Считаю нарезку…");
       if (attempt < 4 && liveSeg(ticket, "cut")) {
@@ -661,7 +737,8 @@
       }
       return;
     }
-    if (res) warmCut = { day: day, res: res, at: Date.now() };
+    if (res && dayList.length === 1) warmCut = { day: day, res: res, at: Date.now() };
+    else if (res) warmCut = { day: warmKey, res: res, at: Date.now() };
     takeCutPayload(res, day);
     if (liveSeg(ticket, "cut")) paintCut();
   }
@@ -1317,10 +1394,13 @@
   async function loadAsm(force, ticket) {
     if (ticket == null) ticket = showTicket;
     var day = currentDay("nxAsmDay", "pack");
-    if (asmDaySeen && asmDaySeen !== day) asm = null;
-    asmDaySeen = day;
+    asmExtraDays = loadExtraDays("pack");
+    var dayList = selectedOpsDays(day, "pack");
+    var warmKey = dayList.join("|");
+    if (asmDaySeen && asmDaySeen !== warmKey) asm = null;
+    asmDaySeen = warmKey;
     if (force) asmDetail = false;
-    if (!force && warmFresh(warmAsm, day)) {
+    if (!force && dayList.length === 1 && warmFresh(warmAsm, day)) {
       takeAsmPayload(warmAsm.res);
       if (liveSeg(ticket, "pack")) paintAsm();
       return;
@@ -1328,9 +1408,17 @@
     if (liveSeg(ticket, "pack") && !asm) sh().main(segBar() + dayField("nxAsmDay", day) + sh().skeleton(3));
     var res = null;
     try {
-      var req = { action: "getAssembly", day: day };
-      if (force) req.force = "1";
-      res = await api().apiGet(req, { timeoutMs: 22000, cacheTtlMs: force ? 0 : 15000 });
+      /* multi-day-cut-h1: сумма объёмов сборки по доп. дням. */
+      var parts = await Promise.all(dayList.map(function (d) {
+        var req = { action: "getAssembly", day: d };
+        if (force) req.force = "1";
+        return api().apiGet(req, { timeoutMs: 22000, cacheTtlMs: force ? 0 : 15000 });
+      }));
+      res = parts[0] || null;
+      if (dayList.length > 1 && wl() && wl().mergeAsmClientsByName_) {
+        var clients = wl().mergeAsmClientsByName_(parts.map(function (p) { return (p && p.clients) || []; }));
+        res = Object.assign({}, res || { status: "success" }, { clients: clients, multiDays: dayList.slice() });
+      }
     } catch (e) {
       if (liveSeg(ticket, "pack")) {
         sh().toast("Ошибка сети");
@@ -1338,7 +1426,7 @@
       }
       return;
     }
-    if (res && !force) warmAsm = { day: day, res: res, at: Date.now() };
+    if (res && !force) warmAsm = { day: dayList.length === 1 ? day : warmKey, res: res, at: Date.now() };
     if (!liveSeg(ticket, "pack")) return;
     takeAsmPayload(res);
     paintAsm();
@@ -2577,12 +2665,19 @@
     seg = next;
     if (seg !== "cut" && cutSession.timer) { clearInterval(cutSession.timer); cutSession.timer = null; }
     if (next !== "route") stopCourAsmPoll();
+    /* multi-day-cut-h1: подтянуть слоты до forceSmartDay, чтобы стык недель не открывал чужой Пн. */
+    try {
+      var countsRes = await api().apiGet({ action: "getWeekDayCounts" }, { timeoutMs: 12000, cacheTtlMs: 20000 });
+      if (countsRes && Array.isArray(countsRes.items)) cehDayCounts = countsRes.items;
+    } catch (eCnt) {}
     // ceh-pack-h1.8: умный день при каждом входе во вкладку + скелет до load.
     forceSmartDay(seg === "cut" ? "cut" : "route");
     if (seg === "cut") {
+      cutExtraDays = loadExtraDays("cut");
       sh().main(segBar() + dayField("nxCutDay", dayOf("cut")) + sh().skeleton(3));
       await loadCut(ticket);
     } else if (seg === "pack") {
+      asmExtraDays = loadExtraDays("pack");
       sh().main(segBar() + dayField("nxAsmDay", dayOf("pack")) + assemblerLineHtml() + sh().skeleton(3));
       await loadAsm(false, ticket);
     } else {
@@ -2594,9 +2689,34 @@
   function onAct(act, node, ev) {
     if (act === "change") {
       var id = node && node.id;
-      if (id === "nxCutDay") { cutDone = null; cutDetail = false; loadCut(); return true; }
-      if (id === "nxAsmDay") { asm = null; asmDaySeen = ""; loadAsm(true); return true; }
+      if (id === "nxCutDay") {
+        /* multi-day-cut-h1: при смене основного дня чистим доп. дни вне «следующих». */
+        var primaryCut = node.value;
+        var allowCut = (wl() && wl().followingWeekDays_) ? wl().followingWeekDays_(primaryCut, days()) : [];
+        saveExtraDays("cut", loadExtraDays("cut").filter(function (d) { return allowCut.indexOf(d) >= 0; }));
+        cutDone = null; cutDetail = false; loadCut(); return true;
+      }
+      if (id === "nxAsmDay") {
+        var primaryAsm = node.value;
+        var allowAsm = (wl() && wl().followingWeekDays_) ? wl().followingWeekDays_(primaryAsm, days()) : [];
+        saveExtraDays("pack", loadExtraDays("pack").filter(function (d) { return allowAsm.indexOf(d) >= 0; }));
+        asm = null; asmDaySeen = ""; loadAsm(true); return true;
+      }
       if (id === "nxCourDay") { planHtml = ""; loadCour(true); return true; }
+      /* multi-day-cut-h1 */
+      if (node && node.getAttribute && node.getAttribute("data-act") === "pr-extra-day") {
+        var kindX = node.getAttribute("data-kind") === "cut" ? "cut" : "pack";
+        var dayX = node.getAttribute("data-day") || "";
+        var cur = loadExtraDays(kindX).slice();
+        var on = !!node.checked;
+        var ix = cur.indexOf(dayX);
+        if (on && ix < 0) cur.push(dayX);
+        if (!on && ix >= 0) cur.splice(ix, 1);
+        saveExtraDays(kindX, cur);
+        if (kindX === "cut") { cutDone = null; loadCut(); }
+        else { asm = null; asmDaySeen = ""; loadAsm(true); }
+        return true;
+      }
       if (node && node.getAttribute && node.getAttribute("data-act") === "pr-laid") {
         var itL = findCut(node.getAttribute("data-key"));
         if (!itL) return true;
