@@ -115,6 +115,16 @@
     };
   }
 
+  /* stats-ads-expense-h1: прибыль после вычета рекламы; формулы месяца не трогаем. */
+  function statsProfitAfterAds_(profit, adsAmount) {
+    if (profit == null || profit === "") return null;
+    var p = Number(profit);
+    if (!isFinite(p)) return null;
+    var a = Number(adsAmount);
+    if (!isFinite(a) || !(a > 0)) return Math.round(p * 100) / 100;
+    return Math.round((p - a) * 100) / 100;
+  }
+
   function statsClean_(turnover, cost) {
     return Math.round((Number(turnover) - Number(cost)) * 100) / 100;
   }
@@ -527,6 +537,7 @@
     statsBarPct_: statsBarPct_,
     statsDelta_: statsDelta_,
     statsClean_: statsClean_,
+    statsProfitAfterAds_: statsProfitAfterAds_,
     statsExpectedNumbers_: statsExpectedNumbers_,
     statsExpectedRows_: statsExpectedRows_,
     statsVisiblePartners_: statsVisiblePartners_,

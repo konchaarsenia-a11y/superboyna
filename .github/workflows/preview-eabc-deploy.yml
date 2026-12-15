@@ -26,6 +26,8 @@ on:
       - cursor/katyal-courier-keep-eabc
       # price-basis-interest-h1: факт vs себес в цене + шкала интереса (не prod)
       - cursor/price-basis-interest-eabc
+      # stats-ads-expense-h1: реклама в статистике (не prod)
+      - cursor/stats-ads-expense-h1-eabc
     paths:
       - boinya-c/proxy/worker.js
       - boinya-c/proxy/*.js
@@ -36,6 +38,9 @@ on:
       - boinya-c/next/tasks.js
       - boinya-c/next/week-logic.js
       - boinya-c/next/week.js
+      - boinya-c/next/stats.js
+      - boinya-c/next/stats-logic.js
+      - boinya-c/next/stats-ads-expense.test.mjs
       - .github/workflows/preview-eabc-deploy.yml
       - .github/workflows/boinya-c-worker-deploy.yml
       - scripts/preview-partner-cut-plan.mjs
