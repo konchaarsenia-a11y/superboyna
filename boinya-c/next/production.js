@@ -2110,12 +2110,21 @@
           if (geo) { lat = geo.lat; lon = geo.lon; }
         }
       }
+      /* courier-mail-info-h1: поля из тегов note для карточки точки. */
+      var payMail = root.BoinyaOrderPayload;
+      var mailInfo = payMail && payMail.mailFromNote_ ? payMail.mailFromNote_(c.note || "") : null;
+      var deliveryLabel = null;
+      if (payMail && payMail.mailMethodLabel_) deliveryLabel = payMail.mailMethodLabel_(method) || null;
+      else if (method === "euro") deliveryLabel = "Европочта";
+      else if (method === "bel") deliveryLabel = "Белпочта";
+      else if (method === "other") deliveryLabel = "Другое";
       var stop = {
         name: c.name,
         address: address,
         clientAddress: c.address || "",
         delivery: method || "courier",
-        deliveryLabel: method === "euro" ? "Европочта" : (method === "bel" ? "Белпочта" : null),
+        deliveryLabel: deliveryLabel,
+        mailInfo: mailInfo,
         lat: lat,
         lon: lon,
         deliveryAfter: c.deliveryAfter || "",
@@ -2161,6 +2170,25 @@
     sh().toast("Готово · " + route.formatMinutes(wall));
   }
 
+  /* courier-mail-info-h1: аккуратный блок в карточке точки маршрута. */
+  function mailStopBlockHtml_(stop, routeIndex, stopIndex) {
+    var pay = root.BoinyaOrderPayload;
+    var mail = stop && stop.mailInfo;
+    if ((!mail || !mail.mailOn) && stop && stop.clientIndex != null && cour[stop.clientIndex]) {
+      mail = pay && pay.mailFromNote_ ? pay.mailFromNote_(cour[stop.clientIndex].note || "") : null;
+    }
+    if (!pay || !pay.mailInfoLines_ || !mail || !mail.mailOn) return "";
+    var rows = pay.mailInfoLines_(mail);
+    if (!rows.length) return "";
+    var body = rows.map(function (row) {
+      return '<div><span class="b-note">' + esc(row.label) + ":</span> " + esc(row.value) + "</div>";
+    }).join("");
+    return '<div class="nx-mail-info" data-courier-mail-info="1" style="margin-top:6px;padding:8px;border:1px solid var(--b-line, #ddd);border-radius:8px">' +
+      body +
+      '<button type="button" class="b-btn b-btn--sec" style="margin-top:6px" data-act="pr-mail-copy" data-r="' +
+      routeIndex + '" data-i="' + stopIndex + '">Скопировать</button></div>';
+  }
+
   function renderPlan() {
     var route = rt();
     var depot = route.state.depot || route.MINSK_CENTER;
@@ -2182,6 +2210,8 @@
         if (courHit) stopAsm = " · " + courBadge(courHit);
         html += '<p style="margin:8px 0 0"><b>' + (i + 1) + ". " + esc(s.name) + esc(stopAsm) + "</b><br>" + esc(s.address || "") + "</p>";
         if (s.deliveryLabel) html += '<p class="b-note">' + esc(s.deliveryLabel) + (s.clientAddress ? " → " + esc(s.clientAddress) : "") + "</p>";
+        /* courier-mail-info-h1: блок данных почты + копировать (stripMetaFromNote не трогаем). */
+        html += mailStopBlockHtml_(s, r, i);
         html += '<button type="button" class="b-btn b-btn--sec" data-act="pr-ig" data-r="' + r + '" data-i="' + i + '">Копировать через N мин</button>';
         if (count === 2) html += '<button type="button" class="b-btn b-btn--sec" data-act="pr-move" data-r="' + r + '" data-i="' + i + '">→ ' + ((r === 0 ? 1 : 0) + 1) + "</button>";
       });
@@ -2790,6 +2820,21 @@
       return true;
     }
     if (act === "pr-send") { sendRoute(Number(node.getAttribute("data-r"))); return true; }
+    /* courier-mail-info-h1: копировать данные почты из тегов note. */
+    if (act === "pr-mail-copy") {
+      var rM = Number(node.getAttribute("data-r"));
+      var iM = Number(node.getAttribute("data-i"));
+      var stopM = (rt().state.routes[rM] || [])[iM];
+      var payM = root.BoinyaOrderPayload;
+      var mailM = stopM && stopM.mailInfo;
+      if ((!mailM || !mailM.mailOn) && stopM && stopM.clientIndex != null && cour[stopM.clientIndex]) {
+        mailM = payM && payM.mailFromNote_ ? payM.mailFromNote_(cour[stopM.clientIndex].note || "") : null;
+      }
+      var mailText = payM && payM.mailInfoText_ ? payM.mailInfoText_(mailM) : "";
+      if (!mailText) { sh().toast("Нет данных почты"); return true; }
+      copyText(mailText).then(function (ok) { sh().toast(ok ? "Почта скопирована" : mailText); });
+      return true;
+    }
     if (act === "pr-ig") {
       var r = Number(node.getAttribute("data-r"));
       var si = Number(node.getAttribute("data-i"));

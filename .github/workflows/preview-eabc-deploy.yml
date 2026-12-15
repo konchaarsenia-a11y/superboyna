@@ -30,6 +30,8 @@ on:
       - cursor/stats-ads-expense-h1-eabc
       # card-econ-fact-h1: стабильность факта в Экономике + шкала ступеней (не prod)
       - cursor/card-econ-fact-h1-eabc
+      # courier-mail-info-h1: данные почты в карточке точки курьера (не prod)
+      - cursor/courier-mail-info-h1-eabc
     paths:
       - boinya-c/proxy/worker.js
       - boinya-c/proxy/*.js
@@ -46,6 +48,9 @@ on:
       - boinya-c/next/clients.js
       - boinya-c/next/coef-interest.js
       - boinya-c/next/card-econ-fact.test.mjs
+      - boinya-c/next/courier-mail-info.test.mjs
+      - boinya-c/next/order-payload.js
+      - boinya-c/next/route-logic.js
       - boinya-c/next/coef-interest.test.mjs
       - .github/workflows/preview-eabc-deploy.yml
       - .github/workflows/boinya-c-worker-deploy.yml

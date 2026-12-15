@@ -290,6 +290,46 @@
     return out;
   }
 
+  /* courier-mail-info-h1: строки для карточки точки / копирования (без stripMeta). */
+  function mailInfoLines_(mail) {
+    mail = mail || {};
+    var rows = [];
+    function push(label, value) {
+      var v = String(value || "").trim();
+      if (!v) return;
+      rows.push({ label: label, value: v });
+    }
+    if (mail.deliveryMethod === "euro") {
+      push("ФИО", mail.mailFio);
+      push("Отделение", mail.postOffice);
+      push("Телефон", mail.mailPhone);
+    } else if (mail.deliveryMethod === "bel") {
+      push("ФИО", mail.mailFio);
+      push("Телефон", mail.mailPhone);
+      push("Адрес", mail.mailHome);
+      push("Индекс", mail.mailIndex);
+      push("Город", mail.mailCity);
+      push("Район", mail.mailDistrict);
+      push("Область", mail.mailRegion);
+    } else if (mail.deliveryMethod === "other") {
+      push("Текст", mail.mailOther);
+    }
+    return rows;
+  }
+
+  function mailInfoText_(mail) {
+    return mailInfoLines_(mail).map(function (r) {
+      return r.label + ": " + r.value;
+    }).join("\n");
+  }
+
+  function mailMethodLabel_(method) {
+    if (method === "euro") return "Европочта";
+    if (method === "bel") return "Белпочта";
+    if (method === "other") return "Другое";
+    return "";
+  }
+
   function basketOf(state, eng) {
     eng.applyState(state);
     return eng.buildOrderSaveBasket_();
@@ -949,6 +989,10 @@
     cardNoteText: cardNoteText,
     mailFromNote_: mailFromNote_,
     mailTags_: mailTags_,
+    /* courier-mail-info-h1 */
+    mailInfoLines_: mailInfoLines_,
+    mailInfoText_: mailInfoText_,
+    mailMethodLabel_: mailMethodLabel_,
     basketOf: basketOf,
     slotOf: slotOf,
     geoOf: geoOf,
