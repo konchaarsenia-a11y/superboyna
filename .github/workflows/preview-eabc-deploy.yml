@@ -32,6 +32,8 @@ on:
       - cursor/card-econ-fact-h1-eabc
       # multi-day-cut-h1: несколько дней нарезки/сборки + стык недель (не prod)
       - cursor/multi-day-cut-h1-eabc
+      # courier-mail-info-h1: данные почты в карточке точки курьера (не prod)
+      - cursor/courier-mail-info-h1-eabc
     paths:
       - boinya-c/proxy/worker.js
       - boinya-c/proxy/*.js
@@ -50,6 +52,9 @@ on:
       - boinya-c/next/card-econ-fact.test.mjs
       - boinya-c/next/multi-day-cut.test.mjs
       - boinya-c/next/week-logic.js
+      - boinya-c/next/courier-mail-info.test.mjs
+      - boinya-c/next/order-payload.js
+      - boinya-c/next/route-logic.js
       - boinya-c/next/coef-interest.test.mjs
       - .github/workflows/preview-eabc-deploy.yml
       - .github/workflows/boinya-c-worker-deploy.yml
