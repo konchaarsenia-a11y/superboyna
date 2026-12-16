@@ -71,6 +71,15 @@ test("t731: fire с mailPayNotifyAll шлёт всем; без флага — т
     RECIPS
   );
   assert.deepEqual(legacy2, [RECIPS[2]]);
+
+  // preview override: фейковые id, не трогаем живых людей
+  const fake = ["900001731", "900002731", "900003731"];
+  const ov = mailPayFireRecipients_(
+    { mailPayNotifyAll: true, mailPayNotifyIds: fake, targetTelegramId: fake[0] },
+    { id: "mailpay_tok_0" },
+    RECIPS
+  );
+  assert.deepEqual(ov, fake);
 });
 
 test("t731: симуляция listDeferred — 3 recipients → 1 open mailpay задача", () => {
@@ -105,6 +114,7 @@ test("t731: worker wired (одна задача + fan-out)", () => {
   assert.match(workerSrc, /t731/);
   assert.match(workerSrc, /buildMailPayOneTaskPlan_/);
   assert.match(workerSrc, /mailPayFireRecipients_/);
+  assert.match(workerSrc, /previewTestMailPayT731_/);
   // старый цикл mailpay_ + j убран из notifyMailTrackAndRemind_
   const notifyFn = workerSrc.match(
     /async function notifyMailTrackAndRemind_[\s\S]*?^async function telegramAnswerCallbackWorker_/m

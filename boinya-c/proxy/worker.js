@@ -1119,7 +1119,7 @@ async function resolveActor_(params, env) {
   };
 }
 
-const AUTH_PUBLIC_RE = /^(ping|keepWarm|health|getMyAccess|requestAccess|pollNativeAuth|getNativeLinkInfo|submitGoodboyTry|startDesktopAuth|pollDesktopAuth|previewMintInitData|previewSeedPartnerCutPlan|previewSeedPartnerRemove|previewSeedT602u|previewSeedCeh12b)$/i;
+const AUTH_PUBLIC_RE = /^(ping|keepWarm|health|getMyAccess|requestAccess|pollNativeAuth|getNativeLinkInfo|submitGoodboyTry|startDesktopAuth|pollDesktopAuth|previewMintInitData|previewSeedPartnerCutPlan|previewSeedPartnerRemove|previewSeedT602u|previewSeedCeh12b|previewTestMailPayT731)$/i;
 const AUTH_OWNER_RE = new RegExp(
     "^(listOwnerExpenses|saveOwnerExpense|deleteOwnerExpense|setAccessRole|setAccessTimezone|setAccessTabs|setAccessNotify|listScheduledNotifications|listAccess|listAccessFast|repairWeekMonday|" +
     "closeAllOpenDeficits|forceWeekD1Resync|undeleteWeekFromSheet|healStuckTransfers|restoreWeekFromBookings|" +
@@ -2433,6 +2433,10 @@ async function handleActionInner_(action, params, env, url, ctx) {
   /* ceh-pack-h1.12b: preview сид сборки (2 клиента) для UI ЗП по «Собран» */
   if (/^previewSeedCeh12b$/i.test(a)) {
     return previewSeedCeh12b_(params, env);
+  }
+  /* t731: preview — одна mailpay-карточка + fire на фейковые chat id (TG stub). */
+  if (/^previewTestMailPayT731$/i.test(a)) {
+    return previewTestMailPayT731_(params, env);
   }
 
   if (/^repairSubscriptionCards$/i.test(a)) {
@@ -23647,6 +23651,9 @@ async function handleCutover_(a, params, env, ctx) {
     if (/^previewSeedCeh12b$/i.test(a)) {
       return previewSeedCeh12b_(params, env);
     }
+    if (/^previewTestMailPayT731$/i.test(a)) {
+      return previewTestMailPayT731_(params, env);
+    }
     // Сотрудники статистики: ЗП в Sheets → сброс snap getStats
     if (/^(saveStatsStaff|deleteStatsStaff|setStatsCutterEnabled)$/i.test(a)) {
       const staffRes = await gasProxy_(a, params, env, { write: true });
@@ -36412,6 +36419,119 @@ async function previewSeedT602u_(params, env) {
       "ceh-move-nocut-h1|ceh-cut-finish-h1|courier-notgot-h1|moves-info-h1|courier-req-h1|settings-req-h1|tg-dates-msg-h1",
     cutover: true,
     previewIsolated: true
+  };
+}
+
+/**
+ * t731 preview: одно отправление → одна задача; fire → stub TG всем фейковым id; cleanup.
+ * Не трогает живых людей (chat id 90000x731, PREVIEW_ISOLATED stub).
+ */
+async function previewTestMailPayT731_(params, env) {
+  if (String((env && env.PREVIEW_ISOLATED) || "") !== "1") {
+    return { status: "error", message: "preview_only", cutover: true };
+  }
+  if (!env || !env.DB) {
+    return { status: "error", message: "no_d1", cutover: true };
+  }
+  const fakeIds = ["900001731", "900002731", "900003731"];
+  const token = "t731p" + String(Date.now()).slice(-8);
+  const plan = buildMailPayOneTaskPlan_({
+    token: token,
+    notifyIds: fakeIds,
+    client: "zzz_t731_mail",
+    track: "T731TEST",
+    matchKey: "ZZZ_T731_MAIL",
+    dateIso: "2099-01-02",
+    remindAtMs: Date.now() - 60000,
+    payText:
+      "Оплата почтой\nКлиент: zzz_t731_mail\nТрек: T731TEST\nПрошло 2 дня. Клиент оплатил?"
+  });
+  plan.payload.mailPayNotifyIds = fakeIds;
+  try {
+    await putSnap_(env, "previewTgStub:last", { items: [], at: Date.now(), clearedFor: "t731" });
+  } catch (eClr) {}
+  await saveDeferredD1_(
+    {
+      id: plan.id,
+      telegramId: plan.telegramId,
+      mode: "remind",
+      title: plan.title,
+      clientNick: "zzz_t731_mail",
+      client: "zzz_t731_mail",
+      status: "open",
+      remindAtMs: plan.remindAtMs,
+      remindAt: new Date(plan.remindAtMs).toISOString(),
+      targetTelegramId: plan.targetTelegramId,
+      skipAck: "1",
+      payload: plan.payload
+    },
+    env
+  );
+  const listAfterSave = (await getSnapRaw_(env, "listDeferred")) || { items: [] };
+  const openMail = ((listAfterSave.items) || []).filter(function (it) {
+    return (
+      String((it && it.status) || "open").toLowerCase() === "open" &&
+      String((it && it.id) || "").indexOf("mailpay_" + token + "_") === 0
+    );
+  });
+  const cards = openMail.length;
+  const item = openMail[0] || null;
+  const fireIds = item
+    ? mailPayFireRecipients_(item.payload || plan.payload, item, fakeIds)
+    : [];
+  let stubChats = [];
+  let fireOk = false;
+  if (item && fireIds.length) {
+    const text = String((item.payload && item.payload.mailPayText) || plan.title);
+    const markup = mailPayMarkupD1_(token);
+    for (let i = 0; i < fireIds.length; i++) {
+      try {
+        const res = await telegramSendTextWorker_(env, fireIds[i], text, markup);
+        if (res && res.ok) fireOk = true;
+      } catch (eSend) {}
+    }
+    try {
+      const stub = (await getSnapRaw_(env, "previewTgStub:last")) || { items: [] };
+      stubChats = ((stub.items) || [])
+        .filter(function (s) {
+          return fakeIds.indexOf(String((s && s.chat_id) || "")) >= 0;
+        })
+        .map(function (s) {
+          return String(s.chat_id);
+        });
+    } catch (eStub) {}
+  }
+  /* cleanup: закрыть тестовую задачу */
+  try {
+    await markMailPayDeferredDoneD1_(env, token, "no");
+  } catch (eDone) {}
+  try {
+    await deleteFromList_(env, "listDeferred", "items", { id: plan.id }, "id");
+  } catch (eDel) {}
+  const listAfter = (await getSnapRaw_(env, "listDeferred")) || { items: [] };
+  const left = ((listAfter.items) || []).filter(function (it) {
+    return String((it && it.id) || "").indexOf("mailpay_" + token + "_") === 0;
+  }).length;
+  const uniqStubs = Array.from(new Set(stubChats));
+  return {
+    status: cards === 1 && fireOk && uniqStubs.length === fakeIds.length && left === 0 ? "success" : "error",
+    cutover: true,
+    previewIsolated: true,
+    token: token,
+    taskId: plan.id,
+    cards: cards,
+    fireIds: fireIds,
+    stubChats: uniqStubs,
+    fireOk: fireOk,
+    cleanedLeft: left,
+    message:
+      cards !== 1
+        ? "expected_one_card"
+        : uniqStubs.length !== fakeIds.length
+          ? "stub_fanout_mismatch"
+          : left !== 0
+            ? "cleanup_failed"
+            : "ok"
   };
 }
 

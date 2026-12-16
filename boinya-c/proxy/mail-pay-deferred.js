@@ -19,11 +19,14 @@ function mailPayFireRecipients_(payload, item, notifyIds) {
     p.mailPayNotifyAll === true ||
     p.mailPayNotifyAll === 1 ||
     p.mailPayNotifyAll === "1";
-  if (fan && Array.isArray(notifyIds) && notifyIds.length) {
+  /* t731: mailPayNotifyIds в payload — только для preview/тестов (фейковые chat id). */
+  const override = Array.isArray(p.mailPayNotifyIds) ? p.mailPayNotifyIds : null;
+  const pool = override && override.length ? override : notifyIds;
+  if (fan && Array.isArray(pool) && pool.length) {
     const out = [];
     const seen = Object.create(null);
-    for (let i = 0; i < notifyIds.length; i++) {
-      const id = String(notifyIds[i] || "").trim();
+    for (let i = 0; i < pool.length; i++) {
+      const id = String(pool[i] || "").trim();
       if (!id || seen[id]) continue;
       seen[id] = true;
       out.push(id);
