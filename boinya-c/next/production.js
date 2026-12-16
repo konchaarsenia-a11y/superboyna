@@ -2173,11 +2173,13 @@
   /* courier-mail-info-h1: аккуратный блок в карточке точки маршрута. */
   function mailStopBlockHtml_(stop, routeIndex, stopIndex) {
     var pay = root.BoinyaOrderPayload;
+    /* courier-mail-info-h1: сначала stop.delivery; курьер/пусто — без блока даже при старых тегах. */
+    if (!pay || !pay.isActiveMailDelivery_ || !pay.isActiveMailDelivery_(stop && stop.delivery)) return "";
     var mail = stop && stop.mailInfo;
     if ((!mail || !mail.mailOn) && stop && stop.clientIndex != null && cour[stop.clientIndex]) {
-      mail = pay && pay.mailFromNote_ ? pay.mailFromNote_(cour[stop.clientIndex].note || "") : null;
+      mail = pay.mailFromNote_ ? pay.mailFromNote_(cour[stop.clientIndex].note || "") : null;
     }
-    if (!pay || !pay.mailInfoLines_ || !mail || !mail.mailOn) return "";
+    if (!pay.mailInfoLines_ || !mail || !mail.mailOn) return "";
     var rows = pay.mailInfoLines_(mail);
     if (!rows.length) return "";
     var body = rows.map(function (row) {
@@ -2826,11 +2828,16 @@
       var iM = Number(node.getAttribute("data-i"));
       var stopM = (rt().state.routes[rM] || [])[iM];
       var payM = root.BoinyaOrderPayload;
+      /* courier-mail-info-h1: копирование только если stop.delivery — почта. */
+      if (!payM || !payM.isActiveMailDelivery_ || !payM.isActiveMailDelivery_(stopM && stopM.delivery)) {
+        sh().toast("Нет данных почты");
+        return true;
+      }
       var mailM = stopM && stopM.mailInfo;
       if ((!mailM || !mailM.mailOn) && stopM && stopM.clientIndex != null && cour[stopM.clientIndex]) {
-        mailM = payM && payM.mailFromNote_ ? payM.mailFromNote_(cour[stopM.clientIndex].note || "") : null;
+        mailM = payM.mailFromNote_ ? payM.mailFromNote_(cour[stopM.clientIndex].note || "") : null;
       }
-      var mailText = payM && payM.mailInfoText_ ? payM.mailInfoText_(mailM) : "";
+      var mailText = payM.mailInfoText_ ? payM.mailInfoText_(mailM) : "";
       if (!mailText) { sh().toast("Нет данных почты"); return true; }
       copyText(mailText).then(function (ok) { sh().toast(ok ? "Почта скопирована" : mailText); });
       return true;

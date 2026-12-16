@@ -67,7 +67,34 @@ test("courier-mail-info-h1: production.js блок + copy, askTrack не тро�
   assert.match(prodSrc, /mailStopBlockHtml_/);
   assert.match(prodSrc, /pr-mail-copy/);
   assert.match(prodSrc, /data-courier-mail-info/);
+  assert.match(prodSrc, /isActiveMailDelivery_/);
   assert.match(prodSrc, /askTrackCode|toggleDelivered/);
   // stripMeta regex не расширяли ради UI
   assert.match(routeSrc, /function stripMetaFromNote/);
+});
+
+test("courier-mail-info-h1: курьер + старые теги — блока нет; европочта с тегами — есть", () => {
+  const oldTags = pay.mailTags_({
+    deliveryMethod: "euro",
+    mailFio: "Старый",
+    postOffice: "Неманская 67",
+    mailPhone: "29111"
+  });
+  assert.equal(pay.mailFromNote_(oldTags).mailOn, true);
+  /* courier-mail-info-h1: gate по stop.delivery, не по mailOn. */
+  assert.equal(pay.isActiveMailDelivery_("courier"), false);
+  assert.equal(pay.isActiveMailDelivery_(""), false);
+  assert.equal(pay.isActiveMailDelivery_(null), false);
+  assert.equal(pay.isActiveMailDelivery_("euro"), true);
+  assert.equal(pay.isActiveMailDelivery_("bel"), true);
+  assert.equal(pay.isActiveMailDelivery_("other"), true);
+  // курьер: даже при mailOn из note — блок не рисуем
+  function wouldShow(delivery, note) {
+    if (!pay.isActiveMailDelivery_(delivery)) return false;
+    const mail = pay.mailFromNote_(note);
+    return !!(mail && mail.mailOn && pay.mailInfoLines_(mail).length);
+  }
+  assert.equal(wouldShow("courier", oldTags), false);
+  assert.equal(wouldShow("", oldTags), false);
+  assert.equal(wouldShow("euro", oldTags), true);
 });

@@ -330,6 +330,11 @@
     return "";
   }
 
+  /* courier-mail-info-h1: блок/копирование только при текущей доставке почтой (stop.delivery). */
+  function isActiveMailDelivery_(delivery) {
+    return delivery === "euro" || delivery === "bel" || delivery === "other";
+  }
+
   function basketOf(state, eng) {
     eng.applyState(state);
     return eng.buildOrderSaveBasket_();
@@ -993,6 +998,7 @@
     mailInfoLines_: mailInfoLines_,
     mailInfoText_: mailInfoText_,
     mailMethodLabel_: mailMethodLabel_,
+    isActiveMailDelivery_: isActiveMailDelivery_,
     basketOf: basketOf,
     slotOf: slotOf,
     geoOf: geoOf,
