@@ -60,6 +60,10 @@ import {
   ppCloneRowWithQty_
 } from "./pp-per-delivery.js";
 import {
+  buildMailPayOneTaskPlan_,
+  mailPayFireRecipients_
+} from "./mail-pay-deferred.js";
+import {
   isSheetsFinishOnly_,
   sheetsFinishOnlySkip_,
   sheetsGasAllowed_,
@@ -1115,7 +1119,7 @@ async function resolveActor_(params, env) {
   };
 }
 
-const AUTH_PUBLIC_RE = /^(ping|keepWarm|health|getMyAccess|requestAccess|pollNativeAuth|getNativeLinkInfo|submitGoodboyTry|startDesktopAuth|pollDesktopAuth|previewMintInitData|previewSeedPartnerCutPlan|previewSeedPartnerRemove|previewSeedT602u|previewSeedCeh12b)$/i;
+const AUTH_PUBLIC_RE = /^(ping|keepWarm|health|getMyAccess|requestAccess|pollNativeAuth|getNativeLinkInfo|submitGoodboyTry|startDesktopAuth|pollDesktopAuth|previewMintInitData|previewSeedPartnerCutPlan|previewSeedPartnerRemove|previewSeedT602u|previewSeedCeh12b|previewTestMailPayT731)$/i;
 const AUTH_OWNER_RE = new RegExp(
     "^(listOwnerExpenses|saveOwnerExpense|deleteOwnerExpense|setAccessRole|setAccessTimezone|setAccessTabs|setAccessNotify|listScheduledNotifications|listAccess|listAccessFast|repairWeekMonday|" +
     "closeAllOpenDeficits|forceWeekD1Resync|undeleteWeekFromSheet|healStuckTransfers|restoreWeekFromBookings|" +
@@ -2429,6 +2433,10 @@ async function handleActionInner_(action, params, env, url, ctx) {
   /* ceh-pack-h1.12b: preview сид сборки (2 клиента) для UI ЗП по «Собран» */
   if (/^previewSeedCeh12b$/i.test(a)) {
     return previewSeedCeh12b_(params, env);
+  }
+  /* t731: preview — одна mailpay-карточка + fire на фейковые chat id (TG stub). */
+  if (/^previewTestMailPayT731$/i.test(a)) {
+    return previewTestMailPayT731_(params, env);
   }
 
   if (/^repairSubscriptionCards$/i.test(a)) {
@@ -17822,68 +17830,59 @@ async function notifyMailTrackAndRemind_(params, env, ctxInfo) {
     "\nТрек: " +
     track +
     "\nПрошло 2 дня. Клиент оплатил?";
+  /* t731: одна задача mailpay_<token>_0 на отправление (не _0/_1/_2 на каждого). */
   let reminded = 0;
-  for (let j = 0; j < ids.length; j++) {
-    const tid = ids[j];
-    const id = ("mailpay_" + token + "_" + String(j)).slice(0, 80);
-    const title = payText;
-    const payload = {
-      mode: "remind",
-      title: title,
-      remindAtMs: remindAt,
-      targetTelegramId: tid,
-      forTelegramId: tid,
-      track: track,
-      mailPayCheck: true,
-      mailPayText: payText,
-      mailTrackToken: token,
-      client: client,
-      matchKey: mk,
-      dateIso: iso,
-      skipAck: "1"
-    };
-    try {
-      await saveDeferredD1_(
-        {
-          id: id,
-          telegramId: tid,
-          mode: "remind",
-          title: title,
-          clientNick: client,
-          client: client,
-          status: "open",
-          remindAtMs: remindAt,
-          remindAt: new Date(remindAt).toISOString(),
-          targetTelegramId: tid,
-          skipAck: "1",
-          payload: payload
-        },
-        env
-      );
-    } catch (eDef) {}
-    try {
-      await gasProxy_(
-        "saveDeferred",
-        {
-          id: id,
-          telegramId: tid,
-          mode: "remind",
-          title: title,
-          clientNick: client,
-          client: client,
-          status: "open",
-          remindAtMs: String(remindAt),
-          remindAt: new Date(remindAt).toISOString(),
-          targetTelegramId: tid,
-          skipAck: "1",
-          payload: JSON.stringify(payload)
-        },
-        env,
-        { write: true }
-      );
-      reminded++;
-    } catch (eGas) {}
-  }
+  const plan = buildMailPayOneTaskPlan_({
+    token: token,
+    notifyIds: ids,
+    client: client,
+    track: track,
+    matchKey: mk,
+    dateIso: iso,
+    remindAtMs: remindAt,
+    payText: payText
+  });
+  try {
+    await saveDeferredD1_(
+      {
+        id: plan.id,
+        telegramId: plan.telegramId,
+        mode: "remind",
+        title: plan.title,
+        clientNick: client,
+        client: client,
+        status: "open",
+        remindAtMs: remindAt,
+        remindAt: new Date(remindAt).toISOString(),
+        targetTelegramId: plan.targetTelegramId,
+        skipAck: "1",
+        payload: plan.payload
+      },
+      env
+    );
+  } catch (eDef) {}
+  try {
+    await gasProxy_(
+      "saveDeferred",
+      {
+        id: plan.id,
+        telegramId: plan.telegramId,
+        mode: "remind",
+        title: plan.title,
+        clientNick: client,
+        client: client,
+        status: "open",
+        remindAtMs: String(remindAt),
+        remindAt: new Date(remindAt).toISOString(),
+        targetTelegramId: plan.targetTelegramId,
+        skipAck: "1",
+        payload: JSON.stringify(plan.payload)
+      },
+      env,
+      { write: true }
+    );
+    reminded = 1;
+  } catch (eGas) {}
   try {
     await putSnap_(env, dedupeKey, {
       token: token,
@@ -18057,44 +18056,42 @@ async function fulfillMailPay_(params, env) {
       "\nТрек: " +
       String(rec.track || "") +
       "\nПрошло 2 дня. Клиент оплатил?";
+    /* t731: «В ожидании» тоже пишет в mailpay_<token>_0 (replace), не _wXXXX. */
     const tid = String((cq && cq.from && cq.from.id) || (params && params.telegramId) || "").trim();
-    if (tid) {
-      const id = ("mailpay_" + token + "_w" + String(Date.now()).slice(-4)).slice(0, 80);
-      const payload = {
-        mode: "remind",
-        title: payText,
-        remindAtMs: remindAt,
-        targetTelegramId: tid,
-        forTelegramId: tid,
-        track: String(rec.track || ""),
-        mailPayCheck: true,
-        mailPayText: payText,
-        mailTrackToken: token,
-        client: client,
-        matchKey: mk,
-        dateIso: iso,
-        skipAck: "1"
-      };
-      try {
-        await saveDeferredD1_(
-          {
-            id: id,
-            telegramId: tid,
-            mode: "remind",
-            title: payText,
-            clientNick: client,
-            client: client,
-            status: "open",
-            remindAtMs: remindAt,
-            remindAt: new Date(remindAt).toISOString(),
-            targetTelegramId: tid,
-            skipAck: "1",
-            payload: payload
-          },
-          env
-        );
-      } catch (eDefW) {}
-    }
+    let waitIds = tid ? [tid] : [];
+    try {
+      const allW = await mailTrackNotifyIds_(env);
+      if (allW && allW.length) waitIds = allW;
+    } catch (eWids) {}
+    const planW = buildMailPayOneTaskPlan_({
+      token: token,
+      notifyIds: waitIds,
+      client: client,
+      track: String(rec.track || ""),
+      matchKey: mk,
+      dateIso: iso,
+      remindAtMs: remindAt,
+      payText: payText
+    });
+    try {
+      await saveDeferredD1_(
+        {
+          id: planW.id,
+          telegramId: planW.telegramId,
+          mode: "remind",
+          title: planW.title,
+          clientNick: client,
+          client: client,
+          status: "open",
+          remindAtMs: remindAt,
+          remindAt: new Date(remindAt).toISOString(),
+          targetTelegramId: planW.targetTelegramId,
+          skipAck: "1",
+          payload: planW.payload
+        },
+        env
+      );
+    } catch (eDefW) {}
     try {
       rec.waitingAt = new Date().toISOString();
       await putSnap_(env, "mailTrack:" + token, rec);
@@ -23653,6 +23650,9 @@ async function handleCutover_(a, params, env, ctx) {
     }
     if (/^previewSeedCeh12b$/i.test(a)) {
       return previewSeedCeh12b_(params, env);
+    }
+    if (/^previewTestMailPayT731$/i.test(a)) {
+      return previewTestMailPayT731_(params, env);
     }
     // Сотрудники статистики: ЗП в Sheets → сброс snap getStats
     if (/^(saveStatsStaff|deleteStatsStaff|setStatsCutterEnabled)$/i.test(a)) {
@@ -36422,6 +36422,119 @@ async function previewSeedT602u_(params, env) {
   };
 }
 
+/**
+ * t731 preview: одно отправление → одна задача; fire → stub TG всем фейковым id; cleanup.
+ * Не трогает живых людей (chat id 90000x731, PREVIEW_ISOLATED stub).
+ */
+async function previewTestMailPayT731_(params, env) {
+  if (String((env && env.PREVIEW_ISOLATED) || "") !== "1") {
+    return { status: "error", message: "preview_only", cutover: true };
+  }
+  if (!env || !env.DB) {
+    return { status: "error", message: "no_d1", cutover: true };
+  }
+  const fakeIds = ["900001731", "900002731", "900003731"];
+  const token = "t731p" + String(Date.now()).slice(-8);
+  const plan = buildMailPayOneTaskPlan_({
+    token: token,
+    notifyIds: fakeIds,
+    client: "zzz_t731_mail",
+    track: "T731TEST",
+    matchKey: "ZZZ_T731_MAIL",
+    dateIso: "2099-01-02",
+    remindAtMs: Date.now() - 60000,
+    payText:
+      "Оплата почтой\nКлиент: zzz_t731_mail\nТрек: T731TEST\nПрошло 2 дня. Клиент оплатил?"
+  });
+  plan.payload.mailPayNotifyIds = fakeIds;
+  try {
+    await putSnap_(env, "previewTgStub:last", { items: [], at: Date.now(), clearedFor: "t731" });
+  } catch (eClr) {}
+  await saveDeferredD1_(
+    {
+      id: plan.id,
+      telegramId: plan.telegramId,
+      mode: "remind",
+      title: plan.title,
+      clientNick: "zzz_t731_mail",
+      client: "zzz_t731_mail",
+      status: "open",
+      remindAtMs: plan.remindAtMs,
+      remindAt: new Date(plan.remindAtMs).toISOString(),
+      targetTelegramId: plan.targetTelegramId,
+      skipAck: "1",
+      payload: plan.payload
+    },
+    env
+  );
+  const listAfterSave = (await getSnapRaw_(env, "listDeferred")) || { items: [] };
+  const openMail = ((listAfterSave.items) || []).filter(function (it) {
+    return (
+      String((it && it.status) || "open").toLowerCase() === "open" &&
+      String((it && it.id) || "").indexOf("mailpay_" + token + "_") === 0
+    );
+  });
+  const cards = openMail.length;
+  const item = openMail[0] || null;
+  const fireIds = item
+    ? mailPayFireRecipients_(item.payload || plan.payload, item, fakeIds)
+    : [];
+  let stubChats = [];
+  let fireOk = false;
+  if (item && fireIds.length) {
+    const text = String((item.payload && item.payload.mailPayText) || plan.title);
+    const markup = mailPayMarkupD1_(token);
+    for (let i = 0; i < fireIds.length; i++) {
+      try {
+        const res = await telegramSendTextWorker_(env, fireIds[i], text, markup);
+        if (res && res.ok) fireOk = true;
+      } catch (eSend) {}
+    }
+    try {
+      const stub = (await getSnapRaw_(env, "previewTgStub:last")) || { items: [] };
+      stubChats = ((stub.items) || [])
+        .filter(function (s) {
+          return fakeIds.indexOf(String((s && s.chat_id) || "")) >= 0;
+        })
+        .map(function (s) {
+          return String(s.chat_id);
+        });
+    } catch (eStub) {}
+  }
+  /* cleanup: закрыть тестовую задачу */
+  try {
+    await markMailPayDeferredDoneD1_(env, token, "no");
+  } catch (eDone) {}
+  try {
+    await deleteFromList_(env, "listDeferred", "items", { id: plan.id }, "id");
+  } catch (eDel) {}
+  const listAfter = (await getSnapRaw_(env, "listDeferred")) || { items: [] };
+  const left = ((listAfter.items) || []).filter(function (it) {
+    return String((it && it.id) || "").indexOf("mailpay_" + token + "_") === 0;
+  }).length;
+  const uniqStubs = Array.from(new Set(stubChats));
+  return {
+    status: cards === 1 && fireOk && uniqStubs.length === fakeIds.length && left === 0 ? "success" : "error",
+    cutover: true,
+    previewIsolated: true,
+    token: token,
+    taskId: plan.id,
+    cards: cards,
+    fireIds: fireIds,
+    stubChats: uniqStubs,
+    fireOk: fireOk,
+    cleanedLeft: left,
+    message:
+      cards !== 1
+        ? "expected_one_card"
+        : uniqStubs.length !== fakeIds.length
+          ? "stub_fanout_mismatch"
+          : left !== 0
+            ? "cleanup_failed"
+            : "ok"
+  };
+}
+
 /** ceh-pack-h1.12b: preview сид сборки — 2 клиента без отметок, для UI 2×Собран→6 / снять→3. */
 async function previewSeedCeh12b_(params, env) {
   if (String((env && env.PREVIEW_ISOLATED) || "") !== "1") {
@@ -42624,7 +42737,18 @@ async function stageNDeferred_(env, opts) {
     const text = stageNDeferredText_(item, people);
     row.text = stageNPreview_(text);
     would.push(row);
-    if (!send || !notifyTid) continue;
+    /* t731: mailPayNotifyAll → всем mailTrackNotifyIds_; старые _1/_2 без флага — один target. */
+    let fireIds = notifyTid ? [notifyTid] : [];
+    if (isMailPay) {
+      let staffIds = [];
+      try {
+        staffIds = await mailTrackNotifyIds_(env);
+      } catch (eStaff) {
+        staffIds = [];
+      }
+      fireIds = mailPayFireRecipients_(payload, item, staffIds);
+    }
+    if (!send || !fireIds.length) continue;
     const mailTok = isMailPay ? mailPayTokenFromPayload_(payload, item) : "";
     if (isMailPay && mailTok && !payload.mailTrackToken) payload.mailTrackToken = mailTok;
     const markup = isMailPay && mailTok ? mailPayMarkupD1_(mailTok) : null;
@@ -42634,15 +42758,17 @@ async function stageNDeferred_(env, opts) {
     item.remindSent = true;
     changed = true;
     let ok = false;
-    try {
-      const res = await telegramSendTextWorker_(env, notifyTid, text, markup);
-      ok = !!(res && res.ok);
-      if (!ok && markup) {
-        const again = await telegramSendTextWorker_(env, notifyTid, text, null);
-        ok = !!(again && again.ok);
-      }
-    } catch (eSend) {
-      ok = false;
+    for (let fi = 0; fi < fireIds.length; fi++) {
+      const rid = fireIds[fi];
+      try {
+        const res = await telegramSendTextWorker_(env, rid, text, markup);
+        let oneOk = !!(res && res.ok);
+        if (!oneOk && markup) {
+          const again = await telegramSendTextWorker_(env, rid, text, null);
+          oneOk = !!(again && again.ok);
+        }
+        if (oneOk) ok = true;
+      } catch (eSend) {}
     }
     if (!ok) {
       payload.remindSent = false;

@@ -36,7 +36,11 @@ on:
       - cursor/courier-mail-info-h1-eabc
       # t722: +дни мини-шит + crumbKind из подписки в заказ (не prod)
       - cursor/t722-extra-days-crumb-eabc
+      # t731: одна задача «Оплата почтой» на отправление (не prod)
+      - cursor/t731-mailpay-one-task-eabc
     paths:
+      - boinya-c/proxy/mail-pay-deferred.js
+      - boinya-c/proxy/mail-pay-deferred.test.mjs
       - boinya-c/proxy/pp-clone-crumb.test.mjs
       - boinya-c/proxy/worker.js
       - boinya-c/proxy/*.js
