@@ -385,24 +385,48 @@
       return '<option value="' + esc(d) + '"' + (d === value ? " selected" : "") + ">" + esc(d) + "</option>";
     }).join("");
     var kind = id === "nxCutDay" ? "cut" : (id === "nxAsmDay" ? "pack" : "");
-    var html = '<label class="b-field"><span class="b-note">День</span><select class="b-field__input" id="' + id + '">' + opts + "</select></label>";
+    var selectHtml = '<label class="b-field" style="flex:1;margin:0"><span class="b-note">День</span><select class="b-field__input" id="' + id + '">' + opts + "</select></label>";
     /* multi-day-cut-h1: доп. дни только для нарезки/сборки — суммарный объём, даты доставок не трогаем. */
-    if (kind) html += extraDaysFieldHtml(kind, value);
-    return html;
+    /* t722: кнопка «+ дни» в одной строке с select; чекбоксы — в мини-шите, не открытый ряд. */
+    if (!kind) return selectHtml;
+    var btn = extraDaysButtonHtml(kind, value);
+    if (!btn) return selectHtml;
+    return '<div class="nx-day-row" style="display:flex;gap:8px;align-items:flex-end" data-multi-day-cut="1">' +
+      selectHtml + btn + "</div>";
   }
 
-  function extraDaysFieldHtml(kind, primary) {
+  function extraDaysSelected_(kind, primary) {
+    var logic = wl();
+    var follow = logic && logic.followingWeekDays_ ? logic.followingWeekDays_(primary, days()) : [];
+    var extras = kind === "cut" ? cutExtraDays : asmExtraDays;
+    if (!extras || !extras.length) extras = loadExtraDays(kind === "cut" ? "cut" : "pack");
+    return (extras || []).filter(function (d) { return follow.indexOf(d) >= 0; });
+  }
+
+  function extraDaysButtonHtml(kind, primary) {
     var logic = wl();
     var follow = logic && logic.followingWeekDays_ ? logic.followingWeekDays_(primary, days()) : [];
     if (!follow.length) return "";
+    var n = extraDaysSelected_(kind, primary).length;
+    var label = n > 0 ? ("+" + n + " дн.") : "+ дни";
+    return '<button type="button" class="b-btn b-btn--sec" data-act="pr-extra-days-open" data-kind="' +
+      (kind === "cut" ? "cut" : "pack") + '" style="flex:0 0 auto;white-space:nowrap;min-width:4.5em;font-weight:600">' +
+      esc(label) + "</button>";
+  }
+
+  function extraDaysSheetHtml(kind, primary) {
+    var logic = wl();
+    var follow = logic && logic.followingWeekDays_ ? logic.followingWeekDays_(primary, days()) : [];
     var extras = kind === "cut" ? cutExtraDays : asmExtraDays;
     if (!extras || !extras.length) extras = loadExtraDays(kind === "cut" ? "cut" : "pack");
     var chips = follow.map(function (d) {
       var on = extras.indexOf(d) >= 0;
-      return '<label class="nx-check" style="margin-right:10px"><input type="checkbox" data-act="pr-extra-day" data-kind="' +
+      return '<label class="nx-check" style="display:block;margin:8px 0"><input type="checkbox" data-act="pr-extra-day" data-sheet="1" data-kind="' +
         (kind === "cut" ? "cut" : "pack") + '" data-day="' + esc(d) + '"' + (on ? " checked" : "") + "> " + esc(d) + "</label>";
     }).join("");
-    return '<div class="b-note" style="margin-top:8px" data-multi-day-cut="1">Ещё дни (сумма объёма): ' + chips + "</div>";
+    return '<p class="b-note">Ещё дни (сумма объёма)</p><div>' + chips + "</div>" +
+      '<button type="button" class="b-btn b-btn--main" data-act="pr-extra-days-done" data-kind="' +
+      (kind === "cut" ? "cut" : "pack") + '" style="margin-top:12px;width:100%">Готово</button>';
   }
 
   function flagOn(v) {
@@ -2719,6 +2743,25 @@
   }
 
   function onAct(act, node, ev) {
+    /* t722: открыть мини-шит доп. дней (нарезка/сборка). */
+    if (act === "pr-extra-days-open") {
+      var kindOpen = node && node.getAttribute("data-kind") === "cut" ? "cut" : "pack";
+      var dayEl = document.getElementById(kindOpen === "cut" ? "nxCutDay" : "nxAsmDay");
+      var primaryOpen = (dayEl && dayEl.value) || dayOf(kindOpen === "cut" ? "cut" : "pack");
+      sh().openSheet({
+        title: "Ещё дни",
+        html: extraDaysSheetHtml(kindOpen, primaryOpen),
+        id: "extra-days"
+      });
+      return true;
+    }
+    if (act === "pr-extra-days-done") {
+      var kindDone = node && node.getAttribute("data-kind") === "cut" ? "cut" : "pack";
+      sh().closeTop("ok");
+      if (kindDone === "cut") { cutDone = null; loadCut(); }
+      else { asm = null; asmDaySeen = ""; loadAsm(true); }
+      return true;
+    }
     if (act === "change") {
       var id = node && node.id;
       if (id === "nxCutDay") {
@@ -2745,6 +2788,8 @@
         if (on && ix < 0) cur.push(dayX);
         if (!on && ix >= 0) cur.splice(ix, 1);
         saveExtraDays(kindX, cur);
+        /* t722: в мини-шите только сохраняем выбор; пересчёт — по «Готово». */
+        if (node.getAttribute("data-sheet") === "1") return true;
         if (kindX === "cut") { cutDone = null; loadCut(); }
         else { asm = null; asmDaySeen = ""; loadAsm(true); }
         return true;

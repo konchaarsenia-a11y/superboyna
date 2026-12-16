@@ -56,7 +56,8 @@ import { duplicateSheetBlocked_, planAfkPpSplit_ } from "./afk-guard.js";
 import {
   parsePpDeliveriesN_,
   parsePpManualDist_,
-  resolvePpPerDeliverySuggest_
+  resolvePpPerDeliverySuggest_,
+  ppCloneRowWithQty_
 } from "./pp-per-delivery.js";
 import {
   isSheetsFinishOnly_,
@@ -31234,19 +31235,15 @@ function isPpChewItemD1_(it) {
 }
 
 function clonePpBasketD1_(list) {
+  /* t722: не ронять crumbKind/sources/ratio (и прочий meta) при suggest→заказ. */
   const out = [];
   for (let i = 0; i < (list || []).length; i++) {
     const it = list[i] || {};
     const v = Number(it.value != null ? it.value : it.val) || 0;
     if (v <= 0) continue;
-    out.push({
-      cat: it.cat || (isPpChewItemD1_(it) ? "chews" : "dressura"),
-      main: it.main || it.name || "",
-      name: it.name || it.main || "",
-      sub: it.sub || "",
-      value: v,
-      val: v
-    });
+    const row = ppCloneRowWithQty_(it, v);
+    if (!row.cat) row.cat = isPpChewItemD1_(it) ? "chews" : "dressura";
+    out.push(row);
   }
   return out;
 }
@@ -31282,14 +31279,10 @@ function remainderPpBasketD1_(monthly, delivered) {
     const rem = left[key];
     if (!(rem > 0)) return;
     const src = meta[key] || {};
-    out.push({
-      cat: src.cat || "dressura",
-      main: src.main || src.name || "",
-      name: src.name || src.main || "",
-      sub: src.sub || "",
-      value: rem,
-      val: rem
-    });
+    /* t722: remainder тоже с meta крошки. */
+    const row = ppCloneRowWithQty_(src, rem);
+    if (!row.cat) row.cat = "dressura";
+    out.push(row);
   });
   return out;
 }
@@ -31308,14 +31301,8 @@ function proposePpSlotBasketD1_(monthly, slot, deliveriesN, slot1Basket) {
     const chew = isPpChewItemD1_(it);
     const part = splitQtyForPpSlotD1_(it.value, chew, s <= 1 ? 1 : 2);
     if (part <= 0) continue;
-    out.push({
-      cat: it.cat,
-      main: it.main,
-      name: it.name,
-      sub: it.sub,
-      value: part,
-      val: part
-    });
+    /* t722: слот-сплит без потери crumbKind/sources/ratio. */
+    out.push(ppCloneRowWithQty_(it, part));
   }
   return out;
 }
