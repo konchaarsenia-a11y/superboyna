@@ -60,6 +60,10 @@ import {
   ppCloneRowWithQty_
 } from "./pp-per-delivery.js";
 import {
+  buildMailPayOneTaskPlan_,
+  mailPayFireRecipients_
+} from "./mail-pay-deferred.js";
+import {
   isSheetsFinishOnly_,
   sheetsFinishOnlySkip_,
   sheetsGasAllowed_,
@@ -17822,68 +17826,59 @@ async function notifyMailTrackAndRemind_(params, env, ctxInfo) {
     "\nТрек: " +
     track +
     "\nПрошло 2 дня. Клиент оплатил?";
+  /* t731: одна задача mailpay_<token>_0 на отправление (не _0/_1/_2 на каждого). */
   let reminded = 0;
-  for (let j = 0; j < ids.length; j++) {
-    const tid = ids[j];
-    const id = ("mailpay_" + token + "_" + String(j)).slice(0, 80);
-    const title = payText;
-    const payload = {
-      mode: "remind",
-      title: title,
-      remindAtMs: remindAt,
-      targetTelegramId: tid,
-      forTelegramId: tid,
-      track: track,
-      mailPayCheck: true,
-      mailPayText: payText,
-      mailTrackToken: token,
-      client: client,
-      matchKey: mk,
-      dateIso: iso,
-      skipAck: "1"
-    };
-    try {
-      await saveDeferredD1_(
-        {
-          id: id,
-          telegramId: tid,
-          mode: "remind",
-          title: title,
-          clientNick: client,
-          client: client,
-          status: "open",
-          remindAtMs: remindAt,
-          remindAt: new Date(remindAt).toISOString(),
-          targetTelegramId: tid,
-          skipAck: "1",
-          payload: payload
-        },
-        env
-      );
-    } catch (eDef) {}
-    try {
-      await gasProxy_(
-        "saveDeferred",
-        {
-          id: id,
-          telegramId: tid,
-          mode: "remind",
-          title: title,
-          clientNick: client,
-          client: client,
-          status: "open",
-          remindAtMs: String(remindAt),
-          remindAt: new Date(remindAt).toISOString(),
-          targetTelegramId: tid,
-          skipAck: "1",
-          payload: JSON.stringify(payload)
-        },
-        env,
-        { write: true }
-      );
-      reminded++;
-    } catch (eGas) {}
-  }
+  const plan = buildMailPayOneTaskPlan_({
+    token: token,
+    notifyIds: ids,
+    client: client,
+    track: track,
+    matchKey: mk,
+    dateIso: iso,
+    remindAtMs: remindAt,
+    payText: payText
+  });
+  try {
+    await saveDeferredD1_(
+      {
+        id: plan.id,
+        telegramId: plan.telegramId,
+        mode: "remind",
+        title: plan.title,
+        clientNick: client,
+        client: client,
+        status: "open",
+        remindAtMs: remindAt,
+        remindAt: new Date(remindAt).toISOString(),
+        targetTelegramId: plan.targetTelegramId,
+        skipAck: "1",
+        payload: plan.payload
+      },
+      env
+    );
+  } catch (eDef) {}
+  try {
+    await gasProxy_(
+      "saveDeferred",
+      {
+        id: plan.id,
+        telegramId: plan.telegramId,
+        mode: "remind",
+        title: plan.title,
+        clientNick: client,
+        client: client,
+        status: "open",
+        remindAtMs: String(remindAt),
+        remindAt: new Date(remindAt).toISOString(),
+        targetTelegramId: plan.targetTelegramId,
+        skipAck: "1",
+        payload: JSON.stringify(plan.payload)
+      },
+      env,
+      { write: true }
+    );
+    reminded = 1;
+  } catch (eGas) {}
   try {
     await putSnap_(env, dedupeKey, {
       token: token,
@@ -18057,44 +18052,42 @@ async function fulfillMailPay_(params, env) {
       "\nТрек: " +
       String(rec.track || "") +
       "\nПрошло 2 дня. Клиент оплатил?";
+    /* t731: «В ожидании» тоже пишет в mailpay_<token>_0 (replace), не _wXXXX. */
     const tid = String((cq && cq.from && cq.from.id) || (params && params.telegramId) || "").trim();
-    if (tid) {
-      const id = ("mailpay_" + token + "_w" + String(Date.now()).slice(-4)).slice(0, 80);
-      const payload = {
-        mode: "remind",
-        title: payText,
-        remindAtMs: remindAt,
-        targetTelegramId: tid,
-        forTelegramId: tid,
-        track: String(rec.track || ""),
-        mailPayCheck: true,
-        mailPayText: payText,
-        mailTrackToken: token,
-        client: client,
-        matchKey: mk,
-        dateIso: iso,
-        skipAck: "1"
-      };
-      try {
-        await saveDeferredD1_(
-          {
-            id: id,
-            telegramId: tid,
-            mode: "remind",
-            title: payText,
-            clientNick: client,
-            client: client,
-            status: "open",
-            remindAtMs: remindAt,
-            remindAt: new Date(remindAt).toISOString(),
-            targetTelegramId: tid,
-            skipAck: "1",
-            payload: payload
-          },
-          env
-        );
-      } catch (eDefW) {}
-    }
+    let waitIds = tid ? [tid] : [];
+    try {
+      const allW = await mailTrackNotifyIds_(env);
+      if (allW && allW.length) waitIds = allW;
+    } catch (eWids) {}
+    const planW = buildMailPayOneTaskPlan_({
+      token: token,
+      notifyIds: waitIds,
+      client: client,
+      track: String(rec.track || ""),
+      matchKey: mk,
+      dateIso: iso,
+      remindAtMs: remindAt,
+      payText: payText
+    });
+    try {
+      await saveDeferredD1_(
+        {
+          id: planW.id,
+          telegramId: planW.telegramId,
+          mode: "remind",
+          title: planW.title,
+          clientNick: client,
+          client: client,
+          status: "open",
+          remindAtMs: remindAt,
+          remindAt: new Date(remindAt).toISOString(),
+          targetTelegramId: planW.targetTelegramId,
+          skipAck: "1",
+          payload: planW.payload
+        },
+        env
+      );
+    } catch (eDefW) {}
     try {
       rec.waitingAt = new Date().toISOString();
       await putSnap_(env, "mailTrack:" + token, rec);
@@ -42624,7 +42617,18 @@ async function stageNDeferred_(env, opts) {
     const text = stageNDeferredText_(item, people);
     row.text = stageNPreview_(text);
     would.push(row);
-    if (!send || !notifyTid) continue;
+    /* t731: mailPayNotifyAll → всем mailTrackNotifyIds_; старые _1/_2 без флага — один target. */
+    let fireIds = notifyTid ? [notifyTid] : [];
+    if (isMailPay) {
+      let staffIds = [];
+      try {
+        staffIds = await mailTrackNotifyIds_(env);
+      } catch (eStaff) {
+        staffIds = [];
+      }
+      fireIds = mailPayFireRecipients_(payload, item, staffIds);
+    }
+    if (!send || !fireIds.length) continue;
     const mailTok = isMailPay ? mailPayTokenFromPayload_(payload, item) : "";
     if (isMailPay && mailTok && !payload.mailTrackToken) payload.mailTrackToken = mailTok;
     const markup = isMailPay && mailTok ? mailPayMarkupD1_(mailTok) : null;
@@ -42634,15 +42638,17 @@ async function stageNDeferred_(env, opts) {
     item.remindSent = true;
     changed = true;
     let ok = false;
-    try {
-      const res = await telegramSendTextWorker_(env, notifyTid, text, markup);
-      ok = !!(res && res.ok);
-      if (!ok && markup) {
-        const again = await telegramSendTextWorker_(env, notifyTid, text, null);
-        ok = !!(again && again.ok);
-      }
-    } catch (eSend) {
-      ok = false;
+    for (let fi = 0; fi < fireIds.length; fi++) {
+      const rid = fireIds[fi];
+      try {
+        const res = await telegramSendTextWorker_(env, rid, text, markup);
+        let oneOk = !!(res && res.ok);
+        if (!oneOk && markup) {
+          const again = await telegramSendTextWorker_(env, rid, text, null);
+          oneOk = !!(again && again.ok);
+        }
+        if (oneOk) ok = true;
+      } catch (eSend) {}
     }
     if (!ok) {
       payload.remindSent = false;
