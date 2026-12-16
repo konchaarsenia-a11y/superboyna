@@ -385,13 +385,13 @@
       return '<option value="' + esc(d) + '"' + (d === value ? " selected" : "") + ">" + esc(d) + "</option>";
     }).join("");
     var kind = id === "nxCutDay" ? "cut" : (id === "nxAsmDay" ? "pack" : "");
-    var selectHtml = '<label class="b-field" style="flex:1;margin:0"><span class="b-note">День</span><select class="b-field__input" id="' + id + '">' + opts + "</select></label>";
+    var selectHtml = '<label class="b-field" style="flex:1 1 auto;min-width:0;margin:0;width:auto"><span class="b-note">День</span><select class="b-field__input" id="' + id + '">' + opts + "</select></label>";
     /* multi-day-cut-h1: доп. дни только для нарезки/сборки — суммарный объём, даты доставок не трогаем. */
     /* t722: кнопка «+ дни» в одной строке с select; чекбоксы — в мини-шите, не открытый ряд. */
     if (!kind) return selectHtml;
     var btn = extraDaysButtonHtml(kind, value);
     if (!btn) return selectHtml;
-    return '<div class="nx-day-row" style="display:flex;gap:8px;align-items:flex-end" data-multi-day-cut="1">' +
+    return '<div class="nx-day-row" style="display:flex;gap:8px;align-items:center" data-multi-day-cut="1">' +
       selectHtml + btn + "</div>";
   }
 
@@ -409,8 +409,10 @@
     if (!follow.length) return "";
     var n = extraDaysSelected_(kind, primary).length;
     var label = n > 0 ? ("+" + n + " дн.") : "+ дни";
-    return '<button type="button" class="b-btn b-btn--sec" data-act="pr-extra-days-open" data-kind="' +
-      (kind === "cut" ? "cut" : "pack") + '" style="flex:0 0 auto;white-space:nowrap;min-width:4.5em;font-weight:600">' +
+    /* t722: b-btn по умолчанию width:100% — иначе сжимает #nxCutDay/#nxAsmDay до «скрытого». */
+    return '<button type="button" class="b-btn b-btn--sec b-btn--sm" data-act="pr-extra-days-open" data-kind="' +
+      (kind === "cut" ? "cut" : "pack") +
+      '" style="flex:0 0 auto;width:auto;max-width:none;height:48px;min-height:48px;white-space:nowrap;font-weight:600">' +
       esc(label) + "</button>";
   }
 

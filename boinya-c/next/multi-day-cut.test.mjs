@@ -103,4 +103,7 @@ test("t722: +дни кнопка + мини-шит, без открытого р
   assert.doesNotMatch(prodSrc, /Ещё дни \(сумма объёма\):/);
   assert.match(prodSrc, /Ещё дни \(сумма объёма\)/);
   assert.match(prodSrc, /data-sheet="1"/);
+  // width:auto — иначе .b-btn { width:100% } давит select
+  assert.match(prodSrc, /b-btn--sm/);
+  assert.match(prodSrc, /width:auto/);
 });
