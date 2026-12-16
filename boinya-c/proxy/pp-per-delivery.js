@@ -17,6 +17,7 @@ function ppCloneBasket_(list) {
 }
 
 /** t451u: копия строки с qty; meta (frac/crumb/…) без picker re-add. */
+/* t722: worker clonePpBasketD1_ должен звать это — иначе crumbKind/sources/ratio теряются. */
 function ppCloneRowWithQty_(it, qty) {
   const src = it || {};
   const row = {};

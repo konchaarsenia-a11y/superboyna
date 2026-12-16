@@ -88,3 +88,22 @@ test("multi-day-cut-h1: production.js wired (маркер + extra days + resolve
   assert.match(prodSrc, /var offset = kind === "cut" \? 1 : 0/);
   assert.match(weekSrc, /function resolveCehSmartDay_/);
 });
+
+test("t722: +дни кнопка + мини-шит, без открытого ряда чекбоксов", () => {
+  assert.match(prodSrc, /t722/);
+  assert.match(prodSrc, /pr-extra-days-open/);
+  assert.match(prodSrc, /pr-extra-days-done/);
+  assert.match(prodSrc, /extraDaysButtonHtml/);
+  assert.match(prodSrc, /extraDaysSheetHtml/);
+  assert.match(prodSrc, /\+ дни/);
+  assert.match(prodSrc, /Готово/);
+  assert.match(prodSrc, /opsCutExtraDays/);
+  assert.match(prodSrc, /opsAsmExtraDays/);
+  // открытый ряд «Ещё дни (сумма объёма):» с чекбоксами убран; текст только в шите
+  assert.doesNotMatch(prodSrc, /Ещё дни \(сумма объёма\):/);
+  assert.match(prodSrc, /Ещё дни \(сумма объёма\)/);
+  assert.match(prodSrc, /data-sheet="1"/);
+  // width:auto — иначе .b-btn { width:100% } давит select
+  assert.match(prodSrc, /b-btn--sm/);
+  assert.match(prodSrc, /width:auto/);
+});
