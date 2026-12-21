@@ -93,3 +93,5 @@ jobs:
         run: node --test boinya-c/next/order-edit-row-actions.test.mjs
       - name: GB-38 stats fact raw / DMY / no_rent
         run: node --test boinya-c/next/gb38-stats.test.mjs
+      - name: GB-39 staff roles / confirms / deficits
+        run: node --test boinya-c/next/gb39-staff.test.mjs
