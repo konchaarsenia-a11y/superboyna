@@ -95,5 +95,8 @@ jobs:
         run: node --test boinya-c/next/gb38-stats.test.mjs
       - name: GB-39 staff roles / confirms / deficits
         run: node --test boinya-c/next/gb39-staff.test.mjs
+      # GB-43: после merge main (#802) оставляем оба шага — gb40 и gb43.
       - name: GB-40 settings created_by / owner / pay-req
         run: node --test boinya-c/next/gb40-settings.test.mjs
+      - name: GB-43 courier my location depot
+        run: node --test boinya-c/next/gb43-courier-geo.test.mjs
