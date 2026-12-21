@@ -3972,6 +3972,12 @@ async function ensureStatsMoney_(env) {
     "CREATE TABLE IF NOT EXISTS stats_month_money (" +
       "month TEXT PRIMARY KEY, rent REAL, light_bill REAL, pack_bill REAL, amort REAL, smm REAL, other REAL, updated_at TEXT)"
   ).run();
+  // GB-38: ленивая колонка no_rent (игнор, если уже есть)
+  try {
+    await env.DB.prepare(
+      "ALTER TABLE stats_month_money ADD COLUMN no_rent INTEGER DEFAULT 0"
+    ).run();
+  } catch (eNoRentCol) {}
   await env.DB.prepare(
     "CREATE TABLE IF NOT EXISTS stats_role_assign (" +
       "role TEXT NOT NULL, tg_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', from_month TEXT NOT NULL, updated_at TEXT, PRIMARY KEY (role, from_month))"
@@ -3989,6 +3995,7 @@ async function getStatsMonthSetup_(params, env) {
     rent: 0,
     rentEntered: false,
     rentFrom: "",
+    noRent: false,
     lightBill: null,
     packBill: null,
     amort: null,
@@ -4002,9 +4009,19 @@ async function getStatsMonthSetup_(params, env) {
   try {
     await ensureStatsMoney_(env);
     const row = await env.DB.prepare("SELECT * FROM stats_month_money WHERE month = ?").bind(month).first();
-    const rentRow = await env.DB.prepare(
-      "SELECT month, rent FROM stats_month_money WHERE month <= ? AND rent IS NOT NULL ORDER BY month DESC LIMIT 1"
-    ).bind(month).first();
+    // GB-38: no_rent=1 → аренда 0, без переноса из прошлых месяцев
+    const noRent = !!(row && Number(row.no_rent) === 1);
+    let rent = 0;
+    let rentEntered = false;
+    let rentFrom = "";
+    if (!noRent) {
+      const rentRow = await env.DB.prepare(
+        "SELECT month, rent FROM stats_month_money WHERE month <= ? AND rent IS NOT NULL ORDER BY month DESC LIMIT 1"
+      ).bind(month).first();
+      rent = rentRow && rentRow.rent != null ? Number(rentRow.rent) : 0;
+      rentEntered = !!(rentRow && rentRow.rent != null);
+      rentFrom = rentRow ? String(rentRow.month || "") : "";
+    }
     const cutter = await env.DB.prepare(
       "SELECT tg_id, name, from_month FROM stats_role_assign WHERE role = 'cutter' AND from_month <= ? ORDER BY from_month DESC LIMIT 1"
     ).bind(month).first();
@@ -4018,9 +4035,10 @@ async function getStatsMonthSetup_(params, env) {
     return {
       status: "success",
       month: month,
-      rent: rentRow && rentRow.rent != null ? Number(rentRow.rent) : 0,
-      rentEntered: !!(rentRow && rentRow.rent != null),
-      rentFrom: rentRow ? String(rentRow.month || "") : "",
+      rent: rent,
+      rentEntered: rentEntered,
+      rentFrom: rentFrom,
+      noRent: noRent,
       lightBill: row && row.light_bill != null ? Number(row.light_bill) : null,
       packBill: row && row.pack_bill != null ? Number(row.pack_bill) : null,
       amort: row && row.amort != null ? Number(row.amort) : null,
@@ -4039,17 +4057,32 @@ async function saveStatsMonthMoney_(params, env) {
   if (!/^\d{4}-\d{2}$/.test(month)) return { status: "error", message: "month" };
   if (!env || !env.DB) return { status: "error", message: "нет базы" };
   await ensureStatsMoney_(env);
+  // GB-38: no_rent=1 → rent NULL (аренда 0, без переноса дальше как «введённая»)
+  const noRentFlag = params && (params.noRent === 1 || params.noRent === true || params.noRent === "1" ||
+    params.no_rent === 1 || params.no_rent === true || params.no_rent === "1");
+  const rentVal = noRentFlag ? null : statsMoneyOrNull_(params && params.rent);
+  const noRentVal = noRentFlag ? 1 : 0;
+  // GB-38: не затирать light/pack/… если UI шлёт только rent/no_rent
+  let prev = null;
+  try {
+    prev = await env.DB.prepare("SELECT * FROM stats_month_money WHERE month = ?").bind(month).first();
+  } catch (ePrev) { prev = null; }
+  function keepMoney_(key, col) {
+    if (params && Object.prototype.hasOwnProperty.call(params, key)) return statsMoneyOrNull_(params[key]);
+    return prev && prev[col] != null ? Number(prev[col]) : null;
+  }
   await env.DB.prepare(
-    "INSERT INTO stats_month_money (month, rent, light_bill, pack_bill, amort, smm, other, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT(month) DO UPDATE SET rent = excluded.rent, light_bill = excluded.light_bill, pack_bill = excluded.pack_bill, amort = excluded.amort, smm = excluded.smm, other = excluded.other, updated_at = excluded.updated_at"
+    "INSERT INTO stats_month_money (month, rent, light_bill, pack_bill, amort, smm, other, no_rent, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(month) DO UPDATE SET rent = excluded.rent, light_bill = excluded.light_bill, pack_bill = excluded.pack_bill, amort = excluded.amort, smm = excluded.smm, other = excluded.other, no_rent = excluded.no_rent, updated_at = excluded.updated_at"
   ).bind(
     month,
-    statsMoneyOrNull_(params && params.rent),
-    statsMoneyOrNull_(params && params.lightBill),
-    statsMoneyOrNull_(params && params.packBill),
-    statsMoneyOrNull_(params && params.amort),
-    statsMoneyOrNull_(params && params.smm),
-    statsMoneyOrNull_(params && params.other),
+    rentVal,
+    keepMoney_("lightBill", "light_bill"),
+    keepMoney_("packBill", "pack_bill"),
+    keepMoney_("amort", "amort"),
+    keepMoney_("smm", "smm"),
+    keepMoney_("other", "other"),
+    noRentVal,
     new Date().toISOString()
   ).run();
   return getStatsMonthSetup_({ month: month }, env);
@@ -18637,7 +18670,11 @@ function statsKopeckD1_(n) {
 }
 
 function statsIsoDayD1_(iso) {
-  return String(iso || "").slice(0, 10);
+  // GB-38: DD.MM.YYYY → YYYY-MM-DD через dmyToIso_, чтобы старые заказы попадали в месяц статистики
+  const s = String(iso || "").trim();
+  const dmy = dmyToIso_(s);
+  if (dmy) return dmy;
+  return s.slice(0, 10);
 }
 
 function statsAddDaysD1_(iso, n) {
@@ -19054,7 +19091,10 @@ function statsUnitsD1_(basket, costs) {
     }
   }
   return {
-    S: built ? Number(built.rawCost) || 0 : 0,
+    // GB-38: в статистике S = факт из raw_cost_ver (factRawCost), не себес в цене
+    S: built
+      ? Number(built.factRawCost != null ? built.factRawCost : built.rawCost) || 0
+      : 0,
     G: G,
     P: P,
     sig: statsBasketSigD1_(items),
@@ -19091,14 +19131,21 @@ async function buildStatsFormulaD1_(env, params, res) {
   let orderRows = [];
   let flagRows = [];
   try {
+    // GB-38: плюс строки date_iso в DD.MM.YYYY (старые заказы); окно режем после normalize
     const got = await Promise.all([
       env.DB.prepare(
-        "SELECT date_iso, client, match_key, segment, source, status, note, basket_json, meta_json FROM orders WHERE date_iso >= ? AND date_iso <= ? AND lower(coalesce(status, '')) NOT IN ('cancelled', 'deleted') ORDER BY date_iso LIMIT 8000"
+        "SELECT date_iso, client, match_key, segment, source, status, note, basket_json, meta_json FROM orders WHERE (" +
+          "(date_iso >= ? AND date_iso <= ?) OR " +
+          "(length(date_iso) = 10 AND substr(date_iso, 3, 1) = '.' AND substr(date_iso, 6, 1) = '.')" +
+          ") AND lower(coalesce(status, '')) NOT IN ('cancelled', 'deleted') ORDER BY date_iso LIMIT 8000"
       )
         .bind(lookFrom, to)
         .all(),
       env.DB.prepare(
-        "SELECT date_iso, match_key FROM deliveries WHERE date_iso >= ? AND date_iso <= ? AND delivered = 1"
+        "SELECT date_iso, match_key FROM deliveries WHERE (" +
+          "(date_iso >= ? AND date_iso <= ?) OR " +
+          "(length(date_iso) = 10 AND substr(date_iso, 3, 1) = '.' AND substr(date_iso, 6, 1) = '.')" +
+          ") AND delivered = 1"
       )
         .bind(lookFrom, to)
         .all()
@@ -19113,6 +19160,8 @@ async function buildStatsFormulaD1_(env, params, res) {
     const fr = flagRows[fi] || {};
     const iso = statsIsoDayD1_(fr.date_iso);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue;
+    // GB-38: после normalize DD.MM.YYYY оставляем только окно lookFrom…to
+    if (iso < lookFrom || iso > to) continue;
     const aliases = matchKeyAliases_(fr.match_key);
     for (let ai = 0; ai < aliases.length; ai++) flags[iso + "|" + aliases[ai]] = true;
   }
@@ -19130,6 +19179,8 @@ async function buildStatsFormulaD1_(env, params, res) {
     if (st === "cancelled" || st === "deleted") continue;
     const iso = statsIsoDayD1_(row.date_iso);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue;
+    // GB-38: DD.MM.YYYY после normalize — только lookFrom…to
+    if (iso < lookFrom || iso > to) continue;
     const meta = parseMeta_(row.meta_json);
     const basket = parseBasket_(row.basket_json);
     let price = statsOrderPriceD1_(meta, row.note);

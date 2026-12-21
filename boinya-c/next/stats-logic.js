@@ -125,6 +125,19 @@
     return Math.round((p - a) * 100) / 100;
   }
 
+  /* GB-38: галочка «Аренды нет» / no_rent из getStatsMonthSetup. */
+  function statsNoRentActive_(setup) {
+    setup = setup || {};
+    return !!(setup.noRent || setup.no_rent);
+  }
+
+  /* GB-38: пока аренда не задана или no_rent — галочка включена. */
+  function statsNoRentCheckboxOn_(setup) {
+    setup = setup || {};
+    if (statsNoRentActive_(setup)) return true;
+    return !setup.rentEntered;
+  }
+
   function statsClean_(turnover, cost) {
     return Math.round((Number(turnover) - Number(cost)) * 100) / 100;
   }
@@ -538,6 +551,8 @@
     statsDelta_: statsDelta_,
     statsClean_: statsClean_,
     statsProfitAfterAds_: statsProfitAfterAds_,
+    statsNoRentActive_: statsNoRentActive_,
+    statsNoRentCheckboxOn_: statsNoRentCheckboxOn_,
     statsExpectedNumbers_: statsExpectedNumbers_,
     statsExpectedRows_: statsExpectedRows_,
     statsVisiblePartners_: statsVisiblePartners_,

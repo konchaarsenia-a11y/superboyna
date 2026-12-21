@@ -8,6 +8,8 @@
   var cache = Object.create(null);
   var loadGen = 0;
   var statsStale = false;
+  // GB-38: локально сняли «Аренды нет», ещё не сохранили сумму
+  var rentUnlocked = false;
 
   function sh() { return root.BoinyaShell; }
   function api() { return root.BoinyaApi; }
@@ -54,15 +56,20 @@
     return '<div class="nx-line' + (wait ? " nx-line--wait" : "") + '"><span>' + esc(label) + '</span><b class="nx-stat__num">' + esc(val) + delta + "</b></div>";
   }
 
-  function closeOf(roll, pack, monthKey) {
+  function closeOf(roll, pack, monthKey, setup) {
     try {
       if (!roll || roll.ok === false || roll.revenue == null || !formulas() || !formulas().formulaClose_) return null;
+      setup = setup || {};
+      // GB-38: no_rent / аренда из setup месяца статистики
       return formulas().formulaClose_({
         monthKey: monthKey || "",
         revenue: roll.revenue,
         S: roll.S, G: roll.G, P: roll.P, N: roll.N,
         rows: (pack && pack.expenses) || [],
-        repairs: (pack && pack.amort) || []
+        repairs: (pack && pack.amort) || [],
+        noRent: L().statsNoRentActive_ ? L().statsNoRentActive_(setup) : !!(setup.noRent || setup.no_rent),
+        setupRentEntered: !!(setup.rentEntered && !(setup.noRent || setup.no_rent)),
+        setupRent: setup.rent
       });
     } catch (eClose) { return null; }
   }
@@ -119,10 +126,13 @@
       roll = roll || {};
       setup = setup || {};
       if (!formulas() || roll.ok === false || roll.revenue == null) return null;
+      // GB-38: no_rent → аренда 0; иначе rent из setup при rentEntered
+      var noRent = L().statsNoRentActive_ ? L().statsNoRentActive_(setup) : !!(setup.noRent || setup.no_rent);
       return formulas().formulaMonth_({
         revenue: roll.revenue,
         S: roll.S, G: roll.G, P: roll.P, N: roll.N,
-        rent: setup.rentEntered ? setup.rent : "",
+        noRent: noRent,
+        rent: noRent ? "" : (setup.rentEntered ? setup.rent : ""),
         lightBill: setup.lightBill,
         packBill: setup.packBill,
         amort: setup.amort,
@@ -139,8 +149,8 @@
     var prevRoll = prevRes && prevRes.formula ? prevRes.formula : null;
     var now = monthOf(roll, meta.setup);
     var before = monthOf(prevRoll, meta.prevSetup);
-    var closed = closeOf(roll, meta.expenses, meta.billMonth);
-    var beforeClose = closeOf(prevRoll, meta.prevExpenses, meta.prevBillMonth);
+    var closed = closeOf(roll, meta.expenses, meta.billMonth, meta.setup);
+    var beforeClose = closeOf(prevRoll, meta.prevExpenses, meta.prevBillMonth, meta.prevSetup);
     var legacy = L().statsScreen_(periodRes, null);
     if (meta.bpSource && meta.bpSource !== periodRes) {
       var bpScreen = L().statsScreen_(meta.bpSource, null);
@@ -222,6 +232,19 @@
     html += '<article class="b-card" style="margin-top:12px"><p class="b-lbl" style="margin-top:0">Расходы месяца</p>';
     html += '<p class="b-note">Статистика ничего не вводит. Суммы приходят со страницы «Расходы» во вкладке «Цели». Пустая статья значит не введено и в чистое не входит.</p>';
     if (meta.rangeBills) html += '<p class="b-note">Суммы за месяц целиком, диапазон дат их не делит.</p>';
+    /* GB-38: галочка «Аренды нет» + ввод аренды через saveStatsMonthMoney */
+    var setupRent = meta.setup || {};
+    var noRentOn = L().statsNoRentCheckboxOn_ ? L().statsNoRentCheckboxOn_(setupRent) : (!setupRent.rentEntered || !!(setupRent.noRent || setupRent.no_rent));
+    if (rentUnlocked) noRentOn = false;
+    html += '<label class="b-note" style="display:flex;gap:8px;align-items:center;margin:8px 0 6px">' +
+      '<input type="checkbox" id="statsNoRent" data-act="st-no-rent"' + (noRentOn ? " checked" : "") + '> Аренды нет</label>';
+    if (!noRentOn) {
+      html += '<label class="b-field"><span class="b-field__label">Аренда, BYN</span>' +
+        '<input class="b-field__input" type="number" inputmode="decimal" step="0.01" min="0" id="statsRentAmount" value="' +
+        esc(setupRent.rentEntered ? String(setupRent.rent) : "") + '"></label>';
+      html += '<div class="nx-actions" style="margin-top:8px">' +
+        '<button type="button" class="b-btn b-btn--sec" data-act="st-rent-save">Сохранить аренду</button></div>';
+    }
     if (!closed) {
       html += line("Аренда", "нет данных");
     } else {
@@ -671,14 +694,63 @@
     }
   }
 
+  /* GB-38: сохранить аренду / no_rent за месяц счёта. */
+  async function saveRent(opts) {
+    opts = opts || {};
+    var bill = view.mode === "range" ? String(view.to || "").slice(0, 7) : ensureMonth();
+    if (!/^\d{4}-\d{2}$/.test(bill)) {
+      sh().toast("Нет месяца");
+      return;
+    }
+    var noRent = !!opts.noRent;
+    var rentRaw = "";
+    if (!noRent) {
+      var inp = document.getElementById("statsRentAmount");
+      rentRaw = inp ? String(inp.value || "").trim() : "";
+    }
+    try {
+      var payload = {
+        action: "saveStatsMonthMoney",
+        month: bill,
+        noRent: noRent ? 1 : 0
+      };
+      if (!noRent) payload.rent = rentRaw === "" ? "" : rentRaw;
+      var res = await api().apiPost(payload);
+      if (!res || res.status !== "success") {
+        sh().toast((res && res.message) || "Не сохранилось");
+        return;
+      }
+      rentUnlocked = false;
+      sh().toast(noRent ? "Аренды нет" : (res.rentEntered ? ("Аренда " + res.rent + " BYN") : "Аренда очищена"));
+      delete cache[cacheKey()];
+      load({ force: true });
+    } catch (eSaveRent) {
+      sh().toast("Ошибка сохранения");
+    }
+  }
+
   function onAct(act) {
-    if (act === "st-prev") { shift(-1); return true; }
-    if (act === "st-next") { shift(1); return true; }
+    if (act === "st-prev") { rentUnlocked = false; shift(-1); return true; }
+    if (act === "st-next") { rentUnlocked = false; shift(1); return true; }
     if (act === "st-reload") { load({ force: true }); return true; }
     if (act === "st-export") { exportTsv(); return true; }
     if (act === "st-range-open") { openRange(); return true; }
     if (act === "st-range") { range(); return true; }
     if (act === "st-ads-save") { saveAds(); return true; }
+    // GB-38: галочка «Аренды нет» / сохранение суммы
+    if (act === "st-no-rent") {
+      var cb = document.getElementById("statsNoRent");
+      if (cb && cb.checked) {
+        rentUnlocked = false;
+        saveRent({ noRent: true });
+      } else {
+        rentUnlocked = true;
+        delete cache[cacheKey()];
+        load({ force: true });
+      }
+      return true;
+    }
+    if (act === "st-rent-save") { saveRent({ noRent: false }); return true; }
     return false;
   }
 

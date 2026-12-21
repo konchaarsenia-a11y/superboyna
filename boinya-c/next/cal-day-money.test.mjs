@@ -54,6 +54,7 @@ function extractFn(src, name) {
 function workerDayApi() {
   const src = fs.readFileSync(new URL("../proxy/worker.js", import.meta.url), "utf8");
   const names = [
+    "dmyToIso_", // GB-38: statsIsoDayD1_ нормализует DD.MM.YYYY через dmyToIso_
     "statsKopeckD1_",
     "statsIsoDayD1_",
     "statsAddDaysD1_",
