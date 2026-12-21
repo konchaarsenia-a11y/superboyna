@@ -138,7 +138,9 @@
     var parts = formulaParts_(input);
     var revenue = kopeck_(input.revenue);
     var gross = kopeck_(revenue - parts.cost);
-    var rentEntered = !(input.rent == null || input.rent === "");
+    // GB-38: noRent → аренда 0; иначе как раньше (пусто = 0)
+    var noRent = !!(input.noRent || input.no_rent);
+    var rentEntered = !noRent && !(input.rent == null || input.rent === "");
     var rent = rentEntered ? kopeck_(input.rent) : 0;
     var lightBill = bill_(input.lightBill);
     var packBill = bill_(input.packBill);
@@ -1037,8 +1039,17 @@
     var deliveryRest = kopeck_(DELIVERY_REST_ * parts.N);
     var bucket = input.bucket || expenseBucket_(input.rows, input.monthKey);
     var amort = input.amort || amortMonth_(input.repairs, input.monthKey);
+    // GB-38: noRent обнуляет аренду; setupRent приоритетнее расходов
+    var noRent = !!(input.noRent || input.no_rent);
     var rentEntered = !!bucket.rentEntered;
     var rent = rentEntered ? kopeck_(bucket.rent) : RENT_DEFAULT_;
+    if (noRent) {
+      rentEntered = false;
+      rent = 0;
+    } else if (input.setupRentEntered) {
+      rentEntered = true;
+      rent = kopeck_(input.setupRent);
+    }
     var spec = [
       ["light", "свет", parts.light],
       ["raw", "сырьё", parts.raw],

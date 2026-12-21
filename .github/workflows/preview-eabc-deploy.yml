@@ -38,6 +38,8 @@ on:
       - cursor/t722-extra-days-crumb-eabc
       # t731: одна задача «Оплата почтой» на отправление (не prod)
       - cursor/t731-mailpay-one-task-eabc
+      # GB-38: факт сырья в статистике + DD.MM.YYYY + no_rent (не prod)
+      - cursor/gb38-stats-raw-rent-eabc
     paths:
       - boinya-c/proxy/mail-pay-deferred.js
       - boinya-c/proxy/mail-pay-deferred.test.mjs
@@ -54,6 +56,8 @@ on:
       - boinya-c/next/stats.js
       - boinya-c/next/stats-logic.js
       - boinya-c/next/stats-ads-expense.test.mjs
+      - boinya-c/next/gb38-stats.test.mjs
+      - boinya-c/next/formulas.js
       - boinya-c/next/clients.js
       - boinya-c/next/coef-interest.js
       - boinya-c/next/card-econ-fact.test.mjs

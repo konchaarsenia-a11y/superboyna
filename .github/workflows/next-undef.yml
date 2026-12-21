@@ -91,3 +91,5 @@ jobs:
         run: node --test boinya-c/next/month-compose-once.test.mjs
       - name: order edit row delete + frac
         run: node --test boinya-c/next/order-edit-row-actions.test.mjs
+      - name: GB-38 stats fact raw / DMY / no_rent
+        run: node --test boinya-c/next/gb38-stats.test.mjs
