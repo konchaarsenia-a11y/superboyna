@@ -2018,10 +2018,8 @@ async function handleAction_(action, params, env, url, ctx, request) {
       loadBatches: loadPieceBatchesGrouped_
     });
   }
+  /* GB-44 п.9: authCheck_ уже проверил права — без лишнего _wkOk. */
   if (a === "publishRetailFromCosts") {
-    if (!(actor && (actor.isOwner || actor.role === "owner")) && String(params && params._wkOk) !== "1") {
-      return { status: "error", message: "forbidden" };
-    }
     return publishRetailFromCosts_(params, env);
   }
   if (a === "addPricePosition") return addPricePosition_(params, env, actor);
@@ -3148,7 +3146,8 @@ function crumbCanonCutNameD1_(name) {
     "КАБАЧКИ": "КАБАЧОК",
     "ВЫМЯ": "ВЫМЯ",
     "СЕМЕННИКИ": "СЕМЕННИКИ",
-    "МЯСНЫЕ ЛОМТИКИ": "МЯСНЫЕ ЛОМТИКИ"
+    "МЯСНЫЕ ЛОМТИКИ": "ГОВЯДИНА",
+    "ГОВЯДИНА": "ГОВЯДИНА"
   };
   if (map[u]) return map[u];
   if (/БАРАН/.test(u) && /ЛЕГК/.test(u)) return "БАРАНЬЕ ЛЁГКОЕ";
@@ -4541,7 +4540,8 @@ const RAW_COST_BUILTIN_ = [
   { sku: "БАРАНЬЯ ПЕЧЕНЬ", cost: 2.76 },
   { sku: "ВЫМЯ", cost: 1.5 },
   { sku: "СЕМЕННИКИ", cost: 4.17 },
-  { sku: "МЯСНЫЕ ЛОМТИКИ", cost: 7.55 },
+  /* GB-44: канон ГОВЯДИНА (алиас МЯСНЫЕ ЛОМТИКИ через rawCostNormSku_). */
+  { sku: "ГОВЯДИНА", cost: 7.55 },
   { sku: "КРОЛИК", cost: null },
   { sku: "КРОШКА ЛЁГКОГО", cost: 2.25 },
   { sku: "КРОШКА ПОЧЕК", cost: 3 },
@@ -4620,11 +4620,14 @@ async function loadRawCostVersions_(env) {
 var RAW_YIELD_DEFAULT_ = 0.2;
 
 function rawCostNormSku_(s) {
-  return String(s || "")
+  let n = String(s || "")
     .trim()
     .toUpperCase()
     .replace(/Ё/g, "Е")
     .replace(/\s+/g, " ");
+  /* GB-44: МЯСНЫЕ ЛОМТИКИ → ГОВЯДИНА (обратный алиас для старых заказов). */
+  if (n === "МЯСНЫЕ ЛОМТИКИ" || (/МЯСН/.test(n) && /ЛОМТ/.test(n))) n = "ГОВЯДИНА";
+  return n;
 }
 
 /* price-basis-interest-h1: таблица себеса в цене (не трогает raw_cost_ver). */
@@ -4800,7 +4803,8 @@ async function listRawCosts_(params, env, actor) {
   const yields = await warehouseYieldMap_(env);
   /* chew-pcs-kg: партии по sku_id для UI (себес партии + факт шт/кг). */
   const batchesBySku = await loadPieceBatchesGrouped_(env);
-  const today = new Date().toISOString().slice(0, 10);
+  /* GB-44 п.16: today по Минску. */
+  const today = minskIsoToday_();
   const items = RAW_COST_BUILTIN_.map(function (row) {
     let cur = null;
     const hist = [];
@@ -4856,6 +4860,8 @@ async function listRawCosts_(params, env, actor) {
     status: "success",
     items: items,
     versions: versions,
+    /* GB-44 п.15: партии по sku_id для фракционных строк UI. */
+    batchesBySku: batchesBySku,
     /* price-basis-interest-h1 */
     priceBasis: true,
     basisMap: basisMap,
@@ -5040,6 +5046,8 @@ async function saveRawCost_(params, env, actor) {
     cost = computed;
     fromKg = true;
     pcsPerKg = null;
+    /* GB-44 п.14: shrink (доля выхода) в raw_cost_ver + yield в raw_costs. */
+    shrink = Math.round((1 - shrinkPct / 100) * 10000) / 10000;
   } else if (piece) {
     shrinkPct = null;
     /* chew-pcs-kg: себес/шт = цена_кг / шт_в_кг; иначе legacy cost/шт. */
@@ -5170,7 +5178,8 @@ async function promoteRawCostToPrice_(params, env, actor) {
   const builtin = RAW_COST_BUILTIN_.filter(function (row) {
     return rawCostNormSku_(row.sku) === rawCostNormSku_(sku);
   })[0];
-  const eff = rawCostEffective_(versions, sku, "9999-12-31", builtin ? builtin.cost : null);
+  /* GB-44 п.12: факт на сегодня Минск, не 9999-12-31. */
+  const eff = rawCostEffective_(versions, sku, minskIsoToday_(), builtin ? builtin.cost : null);
   const fact = eff.cost != null ? Number(eff.cost) : builtin ? Number(builtin.cost) : null;
   if (!(isFinite(fact) && fact > 0)) return { status: "error", message: "нет фактического себеса" };
   const basisBefore = await loadRawCostPriceBasisMap_(env);
@@ -5240,6 +5249,59 @@ function retailKeyName_(key) {
   return rawCostNormSku_(i >= 0 ? k.slice(0, i) : k);
 }
 
+/* GB-44 п.16: сегодня по Минску (UTC+3), не UTC. */
+function minskIsoToday_() {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Minsk",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).formatToParts(new Date());
+    let y = "",
+      mo = "",
+      da = "";
+    parts.forEach(function (p) {
+      if (p.type === "year") y = p.value;
+      if (p.type === "month") mo = p.value;
+      if (p.type === "day") da = p.value;
+    });
+    if (y && mo && da) return y + "-" + mo + "-" + da;
+  } catch (eM) {}
+  return new Date().toISOString().slice(0, 10);
+}
+
+/* GB-44 п.11: не синкать голых родителей, если есть фракции. */
+function retailItemsWithoutBareParents_(items) {
+  const keys = Object.create(null);
+  (items || []).forEach(function (it) {
+    if (it && it.key) keys[String(it.key)] = true;
+  });
+  return (items || []).filter(function (it) {
+    const k = String((it && it.key) || "");
+    if (!k) return false;
+    if (k.indexOf("|") >= 0) return true;
+    const prefix = k + "|";
+    for (const x in keys) {
+      if (Object.prototype.hasOwnProperty.call(keys, x) && x.indexOf(prefix) === 0) return false;
+    }
+    return true;
+  });
+}
+
+function retailBasisForItem_(it, priceBasisMap, versions, today) {
+  const full = String((it && it.key) || "");
+  const parent = retailKeyName_(full);
+  const frac = full.indexOf("|") >= 0 ? full.slice(full.indexOf("|") + 1) : "";
+  const skuId = resolvePriceSkuId_(parent, frac) || resolvePriceSkuId_(full, "") || "";
+  if (skuId && priceBasisMap[skuId] != null) return Number(priceBasisMap[skuId]);
+  if (priceBasisMap[full] != null) return Number(priceBasisMap[full]);
+  if (priceBasisMap[parent] != null) return Number(priceBasisMap[parent]);
+  const eff = rawCostEffective_(versions, parent, today, null);
+  if (eff && eff.cost != null) return Number(eff.cost);
+  return null;
+}
+
 async function publishRetailFromCosts_(params, env) {
   const versions = await loadRawCostVersions_(env);
   /* price-basis-interest-h1: прайс от себеса в цене, не от факта. */
@@ -5247,7 +5309,8 @@ async function publishRetailFromCosts_(params, env) {
     await ensureRawCostPriceBasisSeed_(env, versions);
   } catch (eSeedP) {}
   const priceBasisMap = await loadRawCostPriceBasisMap_(env);
-  const today = new Date().toISOString().slice(0, 10);
+  /* GB-44 п.12/16: as-of — сегодня Минск. */
+  const today = minskIsoToday_();
   let snap = null;
   try {
     snap = await getSnapRaw_(env, "retailPrices");
@@ -5259,36 +5322,45 @@ async function publishRetailFromCosts_(params, env) {
         return Object.assign({}, it);
       })
     : [];
-  const hadBasis = !!(snap && snap.costBasis && typeof snap.costBasis === "object");
-  const nextBasis = hadBasis ? Object.assign({}, snap.costBasis) : {};
+  const hadBasis =
+    !!(snap && snap.costBasis && typeof snap.costBasis === "object" && Object.keys(snap.costBasis).length);
+  const nextBasis = {};
   let changed = 0;
   const lines = [];
-  RAW_COST_BUILTIN_.forEach(function (row) {
-    const eff = rawCostEffective_(versions, row.sku, today, row.cost);
-    const fact = eff.cost != null ? Number(eff.cost) : Number(row.cost);
-    const key = rawCostNormSku_(row.sku);
-    const skuId = resolvePriceSkuId_(row.sku, "") || "";
-    /* price-basis-interest-h1: cur = себес в цене (fallback факт). */
-    let cur = fact;
-    if (skuId && priceBasisMap[skuId] != null) cur = Number(priceBasisMap[skuId]);
-    else if (priceBasisMap[key] != null) cur = Number(priceBasisMap[key]);
-    const old = hadBasis && nextBasis[key] != null ? Number(nextBasis[key]) : Number(row.cost);
-    nextBasis[key] = cur;
-    if (!(old > 0) || !(cur > 0) || Math.abs(cur - old) < 0.0001) return;
-    const ratio = cur / old;
-    let hit = 0;
+  /* GB-44 п.11: без costBasis — якорь от priceBasisMap, цены не трогаем. */
+  if (!hadBasis) {
     items.forEach(function (it) {
-      if (retailKeyName_(it && it.key) !== key) return;
+      const cur = retailBasisForItem_(it, priceBasisMap, versions, today);
+      if (!(cur > 0)) return;
+      nextBasis[String(it.key)] = cur;
+      const parent = retailKeyName_(it.key);
+      if (nextBasis[parent] == null) nextBasis[parent] = cur;
+    });
+    Object.keys(priceBasisMap || {}).forEach(function (k) {
+      if (nextBasis[k] == null && Number(priceBasisMap[k]) > 0) nextBasis[k] = Number(priceBasisMap[k]);
+    });
+  } else {
+    Object.assign(nextBasis, snap.costBasis);
+    items.forEach(function (it) {
+      const full = String((it && it.key) || "");
+      if (!full) return;
+      const cur = retailBasisForItem_(it, priceBasisMap, versions, today);
+      if (!(cur > 0)) return;
+      const old =
+        nextBasis[full] != null
+          ? Number(nextBasis[full])
+          : nextBasis[retailKeyName_(full)] != null
+            ? Number(nextBasis[retailKeyName_(full)])
+            : null;
+      nextBasis[full] = cur;
+      if (!(old > 0) || Math.abs(cur - old) < 0.0001) return;
       const price = Number(it.price);
       if (!isFinite(price)) return;
-      it.price = Math.round(price * ratio * 100) / 100;
-      hit++;
-    });
-    if (hit) {
+      it.price = Math.round(price * (cur / old) * 100) / 100;
       changed++;
-      lines.push(row.sku + ": " + old + " → " + cur);
-    }
-  });
+      lines.push(full + ": " + old + " → " + cur);
+    });
+  }
   if (items.length) {
     await putSnap_(
       env,
@@ -5302,6 +5374,10 @@ async function publishRetailFromCosts_(params, env) {
         _d1SavedAt: Date.now()
       })
     );
+    /* GB-44 п.11: синк retail_prices без голых родителей. */
+    try {
+      await stageCNoteRetail_(env, retailItemsWithoutBareParents_(items));
+    } catch (eSt) {}
   }
   return {
     status: "success",
@@ -5362,17 +5438,32 @@ async function addPricePosition_(params, env, actor) {
     "INSERT INTO price_positions (id, name, cat, fractions, price, unit, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
   ).bind(id, name, cat, JSON.stringify(cleanFr), price, unit, String((actor && actor.tid) || ""), created).run();
   const position = { id: id, name: name, cat: cat, fractions: cleanFr, price: price, unit: unit, createdAt: created };
+  /* GB-44 п.7: без GAS; добавить в retailPrices + retail_prices. */
   try {
-    await gasProxy_("addPricePosition", {
-      id: id,
-      name: name,
-      cat: cat,
-      fractions: JSON.stringify(cleanFr),
-      price: price,
-      unit: unit,
-      telegramId: String((actor && actor.tid) || "")
-    }, env, { write: true });
-  } catch (eGas) {}
+    const kind = unit === "шт" ? "perPiece" : "per100";
+    const keys = cleanFr.length ? cleanFr.map(function (f) { return name + "|" + f; }) : [name];
+    const snap = (await getSnapRaw_(env, "retailPrices")) || { status: "success", items: [], delivery: { fee: 9, freeFrom: 80 } };
+    const items = Array.isArray(snap.items) ? snap.items.slice() : [];
+    const have = Object.create(null);
+    items.forEach(function (it) {
+      if (it && it.key) have[String(it.key)] = true;
+    });
+    keys.forEach(function (key) {
+      if (have[key]) return;
+      items.push({ key: key, kind: kind, price: price, extra: true });
+      have[key] = true;
+    });
+    const next = Object.assign({}, snap, {
+      status: "success",
+      items: items,
+      cachedAt: new Date().toISOString(),
+      _d1SavedAt: Date.now()
+    });
+    if (snap.costBasis) next.costBasis = snap.costBasis;
+    if (snap.costBasisAt) next.costBasisAt = snap.costBasisAt;
+    await putSnap_(env, "retailPrices", next);
+    await stageCNoteRetail_(env, retailItemsWithoutBareParents_(items));
+  } catch (eRet) {}
   return { status: "success", position: position, d1Verified: true };
 }
 
@@ -5880,6 +5971,32 @@ async function putSnap_(env, key, payload) {
   )
     .bind(key, JSON.stringify(payload), now)
     .run();
+  /* GB-44 п.20: ротация бэкапов — оставить только текущий ключ семейства. */
+  try {
+    await rotateSnapBackups_(env, String(key || ""));
+  } catch (eRot) {}
+}
+
+async function rotateSnapBackups_(env, key) {
+  if (!env || !env.DB || !key) return;
+  let like = "";
+  if (key.indexOf("retailPricesBackup:") === 0) like = "retailPricesBackup:%";
+  else {
+    const m = key.match(/^(.*Backup:)/);
+    if (m) like = m[1] + "%";
+  }
+  if (!like) return;
+  const q = await env.DB.prepare(
+    "SELECT cache_key FROM snap_cache WHERE cache_key LIKE ? AND cache_key != ?"
+  )
+    .bind(like, key)
+    .all();
+  const rows = (q && q.results) || [];
+  for (let i = 0; i < rows.length; i++) {
+    const k = rows[i] && rows[i].cache_key;
+    if (!k) continue;
+    await env.DB.prepare("DELETE FROM snap_cache WHERE cache_key = ?").bind(k).run();
+  }
 }
 
 /** D1-primary: D1 → success для UI; Sheets только зеркало (ошибка листа не откатывает D1). */
@@ -11500,7 +11617,8 @@ function crumbParentFromBasketName_(name) {
   if (/ПЕЧЕН/.test(n)) return "ПЕЧЕНЬ";
   if (/ВЫМЯ/.test(n)) return "ВЫМЯ";
   if (/СЕМЕН/.test(n)) return "СЕМЕННИКИ";
-  if (/ЛОМТ/.test(n)) return "МЯСНЫЕ ЛОМТИКИ";
+  /* GB-44: ЛОМТ → ГОВЯДИНА (алиас старого имени). */
+  if (/ЛОМТ/.test(n)) return "ГОВЯДИНА";
   if (/ЯБЛОК/.test(n)) return "ЯБЛОКИ";
   if (/ТЫКВ/.test(n)) return "ТЫКВА";
   if (/МОРКОВ/.test(n)) return "МОРКОВЬ";
@@ -23178,41 +23296,20 @@ async function handleCutover_(a, params, env, ctx) {
         action: a
       };
     }
-    // Розничный прайс: D1 правда → Script Properties/лист через GAS
+    // Розничный прайс: D1 правда. GB-44 п.1/8: только owner, без GAS.
     if (isPriceD1PrimaryCanon_(env) && /^saveRetailPrices$/i.test(a)) {
       let d1Price = null;
       try {
         const ownerOk = await actorIsOwnerRetail_(params, env);
+        /* GB-44 п.1: отказ без проброса в GAS. */
         if (!ownerOk) {
-          // нет snap доступа — пусть GAS решит (owner_only)
-          const gasOnly = await gasProxy_(a, params, env, { write: true });
-          if (gasOnly && gasOnly.status === "success") {
-            try {
-              await putSnap_(env, "retailPrices", Object.assign({}, gasOnly, { cachedAt: new Date().toISOString() }));
-            } catch (eStoreP) {}
-          }
-          if (gasOnly && typeof gasOnly === "object") {
-            gasOnly.cutover = true;
-            gasOnly.sandbox = false;
-            gasOnly.priceCanon = priceCanonLabel_(env);
-          }
-          return gasOnly || { status: "error", message: "owner_only", cutover: true, action: a };
+          return { status: "error", message: "owner_only", cutover: true, action: a };
         }
         d1Price = await saveRetailPricesD1_(params, env);
       } catch (ePr) {
         d1Price = { status: "error", message: String((ePr && ePr.message) || ePr) };
       }
-      if (!sheetsOpsReadonly_(env)) {
-        const gasPrP = gasProxy_(a, params, env, { write: true }).catch(function () {
-          return null;
-        });
-        if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(gasPrP);
-        else {
-          try {
-            await gasPrP;
-          } catch (eGPr) {}
-        }
-      }
+      /* GB-44 п.8: фоновую запись saveRetailPrices в GAS убрали. */
       if (d1Price && d1Price.status === "success") {
         return Object.assign({}, d1Price, {
           cutover: true,
@@ -30272,8 +30369,8 @@ function applyFracGridPatchD1_(map) {
     "ВЫМЯ|Мелкое": 11,
     "СЕМЕННИКИ|Кусочки": 13,
     "СЕМЕННИКИ|Мелкое": 14,
-    "МЯСНЫЕ ЛОМТИКИ|Кусочки": 16,
-    "МЯСНЫЕ ЛОМТИКИ|Мелкое": 17
+    "ГОВЯДИНА|Кусочки": 16,
+    "ГОВЯДИНА|Мелкое": 17
   };
   let changed = false;
   Object.keys(per100).forEach(function (k) {
@@ -30615,7 +30712,7 @@ function fracGridPer100D1_(name, sub, val) {
     else if (/^КРУП/.test(fu) || /^БОЛЬ/.test(fu)) per = 18;
     else if (/^СРЕД/.test(fu) || (/КУБИК/.test(fu) && !/МЕЛК/.test(fu))) per = 19;
     else if (/^МЕЛК/.test(fu) || (/КУБИК/.test(fu) && /МЕЛК/.test(fu))) per = 20;
-  } else if (raw === "ПЕЧЕНЬ" || raw === "ВЫМЯ" || raw === "СЕМЕННИКИ" || raw === "МЯСНЫЕ ЛОМТИКИ") {
+  } else if (raw === "ПЕЧЕНЬ" || raw === "ВЫМЯ" || raw === "СЕМЕННИКИ" || raw === "МЯСНЫЕ ЛОМТИКИ" || raw === "ГОВЯДИНА") {
     const coarse = /^КУСОЧК/.test(fu) && !/МЕЛК/.test(fu);
     const fine = /^МЕЛК/.test(fu);
     if (raw === "ПЕЧЕНЬ" && coarse) per = 11;
@@ -30624,8 +30721,8 @@ function fracGridPer100D1_(name, sub, val) {
     else if (raw === "ВЫМЯ" && fine) per = 11;
     else if (raw === "СЕМЕННИКИ" && coarse) per = 13;
     else if (raw === "СЕМЕННИКИ" && fine) per = 14;
-    else if (raw === "МЯСНЫЕ ЛОМТИКИ" && coarse) per = 16;
-    else if (raw === "МЯСНЫЕ ЛОМТИКИ" && fine) per = 17;
+    else if ((raw === "МЯСНЫЕ ЛОМТИКИ" || raw === "ГОВЯДИНА") && coarse) per = 16;
+    else if ((raw === "МЯСНЫЕ ЛОМТИКИ" || raw === "ГОВЯДИНА") && fine) per = 17;
   }
   if (per == null) return null;
   const v = Number(val) || 0;
@@ -30690,106 +30787,32 @@ async function actorIsOwnerRetail_(params, env) {
 }
 
 async function ensureRetailPricesSnap_(env, ctx) {
-  let snap = await getSnapRaw_(env, "retailPrices");
-  if (!(snap && snap.status === "success" && Array.isArray(snap.items) && snap.items.length)) {
-    const live = await gasProxy_("getRetailPriceList", {}, env, { write: false });
-    if (live && live.status === "success" && Array.isArray(live.items) && live.items.length) {
-      snap = Object.assign({}, live, { cachedAt: new Date().toISOString(), fromGas: true });
-    }
-  }
-  if (!(snap && snap.status === "success" && Array.isArray(snap.items) && snap.items.length)) return snap || null;
-  const map = retailMapFromItemsD1_(snap.items);
-  const patched = applyRetailShowcasePatchD1_(map);
-  const gridPatched = applyFracGridPatchD1_(map);
-  if (!patched && !gridPatched) return snap;
-  const next = Object.assign({}, snap, {
-    items: retailItemsFromMapD1_(map),
-    showcasePatched: true,
-    cachedAt: new Date().toISOString()
-  });
-  try {
-    await putSnap_(env, "retailPrices", next);
-  } catch (eS) {}
-  return next;
+  /* GB-44 п.3/8: только D1 snap, без GAS и без showcase/frac патчей. */
+  const snap = await getSnapRaw_(env, "retailPrices");
+  if (snap && snap.status === "success" && Array.isArray(snap.items) && snap.items.length) return snap;
+  return snap || null;
 }
 
 async function getRetailPriceListD1_(params, env, ctx) {
-  const force =
-    String((params && params.force) || "") === "1" ||
-    (params && (params.force === true || params.force === 1));
-  function healRetailSnap_(snap) {
-    if (!snap || snap.status !== "success" || !Array.isArray(snap.items)) return snap;
-    const map = retailMapFromItemsD1_(snap.items);
-    // УХО К = УХО Г, если в snap ещё нет позиции
-    ["Обычное", "ПОЛОВИНКА"].forEach(function (sub) {
-      const gk = "УХО Г|" + sub;
-      const kk = "УХО К|" + sub;
-      if (map[gk] && !map[kk]) map[kk] = Object.assign({}, map[gk]);
-    });
-    const showcasePatched = applyRetailShowcasePatchD1_(map);
-    const gridPatched = applyFracGridPatchD1_(map);
-    const cleaned = retailItemsFromMapD1_(map);
-    const changed =
-      showcasePatched ||
-      gridPatched ||
-      cleaned.length !== (snap.items || []).length ||
-      !!(map["УХО К|Обычное"] && !(snap.items || []).some(function (it) {
-        return it && it.key === "УХО К|Обычное";
-      }));
-    if (!changed) {
-      return Object.assign({}, snap, { items: cleaned });
-    }
+  /* GB-44 п.3/8: без applyRetailShowcase/FracGrid и без GAS overwrite. */
+  const snap = await getSnapRaw_(env, "retailPrices");
+  if (snap && snap.status === "success" && Array.isArray(snap.items) && snap.items.length) {
     return Object.assign({}, snap, {
-      items: cleaned,
-      strippedBareParents: true,
-      showcasePatched: !!showcasePatched,
-      ensuredUhoK: true,
-      cachedAt: new Date().toISOString()
-    });
-  }
-  if (!force) {
-    const snap = await getSnapRaw_(env, "retailPrices");
-    if (snap && snap.status === "success" && Array.isArray(snap.items) && snap.items.length) {
-      const healed = healRetailSnap_(snap);
-      if (healed.strippedBareParents) {
-        try {
-          await putSnap_(env, "retailPrices", healed);
-        } catch (eH) {}
-      }
-      return Object.assign({}, healed, {
-        cutover: true,
-        fromD1: true,
-        fromGas: false,
-        sandbox: false,
-        priceCanon: "d1-primary",
-        d1Verified: true
-      });
-    }
-  }
-  const live = await gasProxy_("getRetailPriceList", params || {}, env, { write: false });
-  if (live && live.status === "success") {
-    const healed = healRetailSnap_(live);
-    try {
-      await putSnap_(env, "retailPrices", Object.assign({}, healed, { cachedAt: new Date().toISOString() }));
-    } catch (e) {}
-    healed.cutover = true;
-    healed.fromGas = true;
-    healed.fromD1 = false;
-    healed.sandbox = false;
-    healed.priceCanon = "d1-primary";
-    return healed;
-  }
-  const fallback = await getSnapRaw_(env, "retailPrices");
-  if (fallback && fallback.status === "success") {
-    const healed = healRetailSnap_(fallback);
-    return Object.assign({}, healed, {
       cutover: true,
       fromD1: true,
+      fromGas: false,
       sandbox: false,
-      priceCanon: "d1-primary"
+      priceCanon: "d1-primary",
+      d1Verified: true
     });
   }
-  return { status: "error", message: "gas_proxy_failed", cutover: true, action: "getRetailPriceList" };
+  return {
+    status: "error",
+    message: "retail_prices_empty",
+    cutover: true,
+    fromD1: true,
+    action: "getRetailPriceList"
+  };
 }
 
 async function saveRetailPricesD1_(params, env) {
@@ -30802,6 +30825,13 @@ async function saveRetailPricesD1_(params, env) {
     }
   }
   if (!items || !items.length) return { status: "error", message: "need_items" };
+  /* GB-44 п.6: валидация цен — запрет пустых/NaN/отрицательных. */
+  for (let i = 0; i < items.length; i++) {
+    const p = Number(items[i] && items[i].price);
+    if (!isFinite(p) || p < 0) {
+      return { status: "error", message: "Некорректная цена: " + String((items[i] && items[i].key) || "") };
+    }
+  }
   const map = retailMapFromItemsD1_(items);
   if (!Object.keys(map).length) return { status: "error", message: "empty_map" };
   let delIn = params.delivery || {};
@@ -30814,11 +30844,24 @@ async function saveRetailPricesD1_(params, env) {
   }
   const prev = (await getSnapRaw_(env, "retailPrices")) || {};
   const prevDel = (prev && prev.delivery) || { fee: 9, freeFrom: 80 };
-  const delivery = {
-    fee: delIn.fee != null ? Number(delIn.fee) : Number(prevDel.fee) || 9,
-    freeFrom: delIn.freeFrom != null ? Number(delIn.freeFrom) : Number(prevDel.freeFrom) || 80
-  };
+  const feeN = delIn.fee != null && delIn.fee !== "" ? Number(delIn.fee) : Number(prevDel.fee);
+  const freeN = delIn.freeFrom != null && delIn.freeFrom !== "" ? Number(delIn.freeFrom) : Number(prevDel.freeFrom);
+  /* GB-44 п.6: fee/freeFrom — не NaN и не отрицательные (0 допустим). */
+  if (!isFinite(feeN) || feeN < 0 || !isFinite(freeN) || freeN < 0) {
+    return { status: "error", message: "Некорректная доставка" };
+  }
+  const delivery = { fee: feeN, freeFrom: freeN };
   const outItems = retailItemsFromMapD1_(map);
+  /* GB-44 п.20: один бэкап перед записью. */
+  try {
+    if (prev && Array.isArray(prev.items) && prev.items.length) {
+      await putSnap_(
+        env,
+        "retailPricesBackup:latest",
+        Object.assign({}, prev, { _backupAt: new Date().toISOString() })
+      );
+    }
+  } catch (eBak) {}
   const body = {
     status: "success",
     version: "retail-d1",
@@ -30828,14 +30871,21 @@ async function saveRetailPricesD1_(params, env) {
     cachedAt: new Date().toISOString(),
     _d1SavedAt: Date.now()
   };
+  /* GB-44 п.5: сохранить costBasis / costBasisAt при обновлении. */
+  if (prev && prev.costBasis && typeof prev.costBasis === "object") body.costBasis = prev.costBasis;
+  if (prev && prev.costBasisAt) body.costBasisAt = prev.costBasisAt;
   await putSnap_(env, "retailPrices", body);
-  try { await stageCNoteRetail_(env, outItems, delivery); } catch (eRet) {}
+  try {
+    await stageCNoteRetail_(env, retailItemsWithoutBareParents_(outItems));
+  } catch (eRet) {}
   return {
     status: "success",
     items: outItems,
     delivery: delivery,
     saved: outItems.length,
-    d1Verified: true
+    d1Verified: true,
+    costBasis: body.costBasis || null,
+    costBasisAt: body.costBasisAt || null
   };
 }
 
@@ -33991,7 +34041,7 @@ function lookupPpCostInfoD1_(costs, name, sub, zeroKeys) {
 
 function meatFracParentCostD1_(costs, name, sub) {
   const n = String(name || "").trim().toUpperCase().replace(/Ё/g, "Е");
-  if (n !== "ПЕЧЕНЬ" && n !== "ВЫМЯ" && n !== "СЕМЕННИКИ" && n !== "МЯСНЫЕ ЛОМТИКИ") return null;
+  if (n !== "ПЕЧЕНЬ" && n !== "ВЫМЯ" && n !== "СЕМЕННИКИ" && n !== "МЯСНЫЕ ЛОМТИКИ" && n !== "ГОВЯДИНА") return null;
   const u = String(sub || "").toUpperCase().replace(/Ё/g, "Е").replace(/\s+/g, " ").trim();
   if (!u || /КРОШК/.test(u)) return null;
   const coarse = /^КУСОЧК/.test(u) && !/МЕЛК/.test(u);
