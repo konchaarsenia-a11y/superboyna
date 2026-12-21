@@ -47,7 +47,8 @@
     ["clientsScreen", "Заказы ▸ Просмотр"],
     ["priceScreen", "Заказы ▸ Расчёт"],
     ["deferredScreen", "Задачи ☰ / Отложенное"],
-    ["templatesScreen", "Заказы ▸ Шаблоны"],
+    /* GB-42 п.3: вкладка в Сотрудниках — актуальный путь «Ещё ▸ Шаблоны». */
+    ["templatesScreen", "Ещё ▸ Шаблоны"],
     ["subsScreen", "Заказы ▸ Подписки"],
     ["subDetailScreen", "Карточка подписки"],
     ["cuttingScreen", "Нарезка"],
