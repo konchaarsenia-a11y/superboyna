@@ -626,6 +626,7 @@
   function openMenu() {
     var screen = route.tab + "/" + route.seg;
     // GB-39 п.15: без «Синхронизировать с листом» на экране Сотрудники
+    // drop-move-pull: #26 — без materialize/pull-from-month
     // orders-page-fix: #31 — без ссылки на legacy
     sh().openSheet({
       title: "Раздел",
