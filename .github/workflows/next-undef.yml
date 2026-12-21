@@ -95,3 +95,5 @@ jobs:
         run: node --test boinya-c/next/gb38-stats.test.mjs
       - name: GB-39 staff roles / confirms / deficits
         run: node --test boinya-c/next/gb39-staff.test.mjs
+      - name: GB-40 settings created_by / owner / pay-req
+        run: node --test boinya-c/next/gb40-settings.test.mjs
