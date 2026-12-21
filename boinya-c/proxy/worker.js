@@ -225,19 +225,27 @@ const AUTH_ROLE_PRESETS = {
   manager: ["orderScreen", "clientsScreen", "priceScreen", "deferredScreen", "templatesScreen", "partnerHubScreen"],
   cutter: ["cuttingScreen", "deferredScreen"],
   courier: ["courierScreen", "deferredScreen"],
-  logistics: ["warehouseScreen", "deferredScreen"]
+  logistics: ["warehouseScreen", "deferredScreen"],
+  // GB-39: partner как в access.js ROLE_TABS
+  partner: ["partnerHubScreen", "deferredScreen"]
 };
 // all = все рабочие вкладки, без денег/прайса/доступов (единая семантика Worker/GAS/UI)
 AUTH_ROLE_PRESETS.all = AUTH_ALL_TABS.filter(function (t) {
   return AUTH_OWNER_ONLY_TABS.indexOf(t) < 0 && AUTH_SENSITIVE_TABS.indexOf(t) < 0;
 });
+// GB-39: белый список ролей для setAccessRole / mutateAccess_
+const AUTH_ALLOWED_ROLES = [
+  "owner", "manager", "all", "cutter", "courier", "logistics", "partner", "pending", "denied", "none"
+];
 const AUTH_DEFAULT_OWNER_IDS = ["650923866"];
 
 function authNormRole_(role) {
   const r = String(role || "").toLowerCase().trim();
   const map = {
     "владелец": "owner", "менеджер": "manager", "курьер": "courier", "нарезчик": "cutter",
-    "нарезка": "cutter", "логист": "logistics", "логистика": "logistics", "склад": "logistics"
+    "нарезка": "cutter", "логист": "logistics", "логистика": "logistics", "склад": "logistics",
+    // GB-39: русские названия партнёра
+    "партнёр": "partner", "партнер": "partner"
   };
   return map[r] || r;
 }
@@ -29743,6 +29751,24 @@ async function mutateAccess_(action, params, env) {
       idx = i;
       break;
     }
+  }
+  // GB-39: whitelist роли + запрет само-разжалования / само-блокировки до записи
+  if (action === "setAccessRole" && params && params.role != null) {
+    const newRole = authNormRole_(params.role);
+    if (AUTH_ALLOWED_ROLES.indexOf(newRole) < 0) {
+      return { status: "error", message: "Неизвестная роль: " + String(params.role), role: params.role };
+    }
+    const actorTid = String((params && params.actorId) || "").trim();
+    const curRole = idx >= 0 ? authNormRole_(people[idx].role) : "";
+    if (actorTid && tid && actorTid === tid) {
+      if (curRole === "owner" && newRole !== "owner") {
+        return { status: "error", message: "Нельзя снять с себя роль владельца" };
+      }
+      if (newRole === "denied" || newRole === "none") {
+        return { status: "error", message: "Нельзя закрыть доступ самому себе" };
+      }
+    }
+    params = Object.assign({}, params, { role: newRole });
   }
   if (action === "requestAccess") {
     if (idx < 0 && tid) {

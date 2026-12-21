@@ -37,8 +37,9 @@
     } catch (e) { return ""; }
   }
 
-  var ROLES = ["owner", "manager", "all", "cutter", "courier", "logistics", "pending", "denied", "none"];
-  var RU = { owner: "владелец", manager: "менеджер", all: "все рабочие", cutter: "нарезчик", courier: "курьер", logistics: "склад", pending: "ожидание", denied: "закрыт", none: "нет доступа" };
+  // GB-39: partner в списке ролей (как access.js / AUTH_ROLE_PRESETS)
+  var ROLES = ["owner", "manager", "all", "cutter", "courier", "logistics", "partner", "pending", "denied", "none"];
+  var RU = { owner: "владелец", manager: "менеджер", all: "все рабочие", cutter: "нарезчик", courier: "курьер", logistics: "склад", partner: "партнёр", pending: "ожидание", denied: "закрыт", none: "нет доступа" };
   var APPROVE_ROLES = ["manager", "cutter", "courier", "logistics", "all"];
   var FALLBACK_TZ = ["Europe/Minsk", "Europe/Moscow", "Europe/Kaliningrad", "Europe/Kiev", "Europe/Warsaw", "Europe/Berlin", "Asia/Yekaterinburg", "Asia/Novosibirsk", "Asia/Vladivostok", "UTC"];
   var ROOTS = [
@@ -156,6 +157,26 @@
     return sched;
   }
 
+  /* GB-39: эффективные ключи уведомлений (роль + individual notify). */
+  function personNotifyEffective(p) {
+    p = p || {};
+    if (Array.isArray(p.notifyEffective) && p.notifyEffective.length) return p.notifyEffective.slice();
+    var defs = (p.notifyDefaults && p.notifyDefaults.length) ? p.notifyDefaults : (L().NOTIFY_DEFAULTS[p.role] || []);
+    var over = String(p.notify || "");
+    return L().NOTIFY_KEYS.filter(function (k) {
+      var on = defs.indexOf(k) >= 0;
+      if (over.indexOf("+" + k) >= 0) on = true;
+      if (over.indexOf("-" + k) >= 0) on = false;
+      return on;
+    });
+  }
+
+  /* GB-39: дефициты в «Запланированные» только при cut_deficit / wh_buy. */
+  function personSeesDeficits(p) {
+    var eff = personNotifyEffective(p);
+    return eff.indexOf("cut_deficit") >= 0 || eff.indexOf("wh_buy") >= 0;
+  }
+
   function schedLines(p) {
     if (!sched) return '<p class="b-note">Загрузка…</p>';
     if (sched.status !== "success") return '<p class="b-note">Не загрузилось</p>';
@@ -169,9 +190,12 @@
       if (String(s.respTid) !== id) return;
       rows.push("📋 " + (s.due || "") + " · опросник " + (s.kind || "") + " · " + (s.nick || ""));
     });
-    (sched.deficits || []).forEach(function (d) {
-      rows.push("⚠️ " + (d.nextAt || "") + " · дефицит: " + (d.item || "") + " (" + (d.day || "") + ")");
-    });
+    // GB-39: не всем подряд — только тем, у кого включены уведомления о дефицитах
+    if (personSeesDeficits(p)) {
+      (sched.deficits || []).forEach(function (d) {
+        rows.push("⚠️ " + (d.nextAt || "") + " · дефицит: " + (d.item || "") + " (" + (d.day || "") + ")");
+      });
+    }
     if (!rows.length) return '<p class="b-note">Для этого человека сейчас ничего не запланировано.</p>';
     return rows.map(function (t) { return '<p class="b-note" style="color:var(--b-text)">' + esc(t) + "</p>"; }).join("");
   }
@@ -800,9 +824,15 @@
     openId = String(id);
     sheetFlags = { tabs: false, tabsReset: false, notify: false, notifyReset: false };
     function formHtml(person) {
+      // GB-39: неизвестная роль не откатывается на первую опцию owner
+      var curRole = String(person.role || "");
+      var roleKnown = ROLES.indexOf(curRole) >= 0;
       var opts = ROLES.map(function (r) {
-        return '<option value="' + r + '"' + (person.role === r ? " selected" : "") + ">" + esc(RU[r] || r) + "</option>";
+        return '<option value="' + r + '"' + (roleKnown && curRole === r ? " selected" : "") + ">" + esc(RU[r] || r) + "</option>";
       }).join("");
+      if (!roleKnown) {
+        opts = '<option value="" selected disabled>' + esc(curRole ? (RU[curRole] || curRole) : "выберите роль") + "</option>" + opts;
+      }
       var tz = person.timezone || "Europe/Minsk";
       var tzOpts = zones().map(function (z) {
         return '<option value="' + esc(z) + '"' + (z === tz ? " selected" : "") + ">" + esc(z) + "</option>";
@@ -845,6 +875,18 @@
   }
 
   async function setRole(id, role, timezone) {
+    // GB-39: фронт-защита от само-блокировки / само-разжалования
+    if (String(id) === tid()) {
+      if (role === "denied" || role === "none") {
+        sh().toast("Нельзя закрыть доступ самому себе");
+        return;
+      }
+      var me = personById(id);
+      if (me && String(me.role) === "owner" && role !== "owner") {
+        sh().toast("Нельзя снять с себя роль владельца");
+        return;
+      }
+    }
     var res = await api().apiPost({
       action: "setAccessRole",
       actorId: tid(),
@@ -919,8 +961,23 @@
     }
     if (act === "p-deny") {
       var id = node.getAttribute("data-id") || openId;
-      setRole(id, "denied", "");
-      sh().closeTop("ok");
+      // GB-39: нельзя закрыть доступ себе; confirm для Отклонить / Закрыть доступ
+      if (String(id) === tid()) {
+        sh().toast("Нельзя закрыть доступ самому себе");
+        return true;
+      }
+      var denyPerson = personById(id);
+      var denyLabel = (denyPerson && denyPerson.name) || id;
+      var fromSheet = !!(openId && String(openId) === String(id));
+      var denyTitle = fromSheet ? "Закрыть доступ" : "Отклонить";
+      var denyText = fromSheet
+        ? ("Закрыть доступ «" + denyLabel + "» (" + id + ")?")
+        : ("Отклонить заявку «" + denyLabel + "» (" + id + ")?");
+      sh().confirm({ title: denyTitle, text: denyText, ok: denyTitle, cancel: "Отмена" }).then(function (ok) {
+        if (!ok) return;
+        setRole(id, "denied", "");
+        sh().closeTop("ok");
+      });
       return true;
     }
     if (act === "p-touch" || act === "p-tab" || act === "p-notify") {
@@ -962,12 +1019,7 @@
     }
     if (act === "p-cancel") { sh().closeTop("ok"); sh().toast("Изменения отменены"); return true; }
     if (act === "p-save") { savePerson(); return true; }
-    if (act === "p-resync") {
-      api().apiGet({ action: "forceWeekD1Resync", telegramId: tid(), confirm: "1", allowDanger: "1", _: String(Date.now()) }, { timeoutMs: 180000, cacheTtlMs: 0 }).then(function (res) {
-        sh().toast(L().peopleToast(res, "синхронизировано"));
-      });
-      return true;
-    }
+    // GB-39 п.15: кнопка «Синхронизировать с листом» и p-resync убраны
     return false;
   }
 
@@ -978,10 +1030,36 @@
     var tzEl = document.getElementById("nxTz");
     var role = roleEl ? roleEl.value : p.role;
     var tz = tzEl ? tzEl.value : (p.timezone || "Europe/Minsk");
+    // GB-39: пустая/неизвестная роль — не сохранять как owner
+    if (!role || ROLES.indexOf(role) < 0) {
+      sh().toast("Выберите роль из списка");
+      return;
+    }
+    if (String(openId) === tid()) {
+      if (role === "denied" || role === "none") {
+        sh().toast("Нельзя закрыть доступ самому себе");
+        return;
+      }
+      if (String(p.role) === "owner" && role !== "owner") {
+        sh().toast("Нельзя снять с себя роль владельца");
+        return;
+      }
+    }
+    // GB-39: confirm при выдаче owner
+    if (role === "owner" && String(p.role) !== "owner") {
+      var label = p.name || openId;
+      var okOwner = await sh().confirm({
+        title: "Назначить владельцем",
+        text: "Назначить «" + label + "» (" + openId + ") владельцем?",
+        ok: "Назначить",
+        cancel: "Отмена"
+      });
+      if (!okOwner) return;
+    }
     var errs = [];
     if (role !== String(p.role || "")) {
       var r1 = await api().apiPost({ action: "setAccessRole", actorId: tid(), telegramId: tid(), targetId: openId, role: role, timezone: tz });
-      if (!r1 || r1.status !== "success") errs.push("роль");
+      if (!r1 || r1.status !== "success") errs.push((r1 && r1.message) || "роль");
     } else if (tz !== (p.timezone || "Europe/Minsk")) {
       var r2 = await api().apiPost({ action: "setAccessTimezone", actorId: tid(), targetId: openId, timezone: tz });
       if (!r2 || r2.status !== "success") errs.push("пояс");

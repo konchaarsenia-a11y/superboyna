@@ -625,15 +625,12 @@
 
   function openMenu() {
     var screen = route.tab + "/" + route.seg;
-    var weekTools = "";
-    if (route.tab === "more" && (moreView === "staff" || moreView === "people") && access && access.role === "owner") {
-      // drop-move-pull: #26 — без materialize/pull-from-month
-      weekTools = '<button class="sheet-act" type="button" data-act="p-resync">Синхронизировать с листом</button>';
-    }
+    // GB-39 п.15: без «Синхронизировать с листом» на экране Сотрудники
+    // drop-move-pull: #26 — без materialize/pull-from-month
     // orders-page-fix: #31 — без ссылки на legacy
     sh().openSheet({
       title: "Раздел",
-      html: weekTools + '<button class="b-btn b-btn--sec" type="button" data-act="bug">Сообщить о проблеме</button>' +
+      html: '<button class="b-btn b-btn--sec" type="button" data-act="bug">Сообщить о проблеме</button>' +
         '<p class="b-note" style="margin-top:8px">К сообщению приложатся экран «' + sh().esc(screen) + "», роль и черновик заказа, если он открыт.</p>"
     });
   }
