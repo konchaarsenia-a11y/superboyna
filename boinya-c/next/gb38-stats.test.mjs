@@ -55,6 +55,7 @@ test("GB-38: DD.MM.YYYY нормализуется и попадает в мес
   const iso = statsNormalizeDay_("28.09.2025");
   assert.ok(iso >= "2025-09-01" && iso <= "2025-09-30");
   assert.match(workerSrc, /GB-38: DD\.MM\.YYYY → YYYY-MM-DD/);
+  assert.match(workerSrc, /dmyToIso_/);
   assert.match(workerSrc, /substr\(date_iso, 3, 1\) = '\.'/);
 });
 

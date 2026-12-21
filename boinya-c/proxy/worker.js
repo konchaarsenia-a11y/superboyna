@@ -18670,10 +18670,10 @@ function statsKopeckD1_(n) {
 }
 
 function statsIsoDayD1_(iso) {
-  // GB-38: DD.MM.YYYY → YYYY-MM-DD, чтобы старые заказы попадали в месяц статистики
+  // GB-38: DD.MM.YYYY → YYYY-MM-DD через dmyToIso_, чтобы старые заказы попадали в месяц статистики
   const s = String(iso || "").trim();
-  const m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
-  if (m) return m[3] + "-" + ("0" + m[2]).slice(-2) + "-" + ("0" + m[1]).slice(-2);
+  const dmy = dmyToIso_(s);
+  if (dmy) return dmy;
   return s.slice(0, 10);
 }
 
