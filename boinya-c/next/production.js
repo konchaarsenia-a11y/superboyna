@@ -2070,9 +2070,11 @@
     } catch (e) {}
   }
 
-  function applyDeparture(res) {
+  function applyDeparture(res, opts) {
     var list = (res && res.warehouses) || [];
     if (list.length) warehouses = list;
+    /* GB-43: listWarehouses не сбрасывает __geo__; force — при выборе склада. */
+    if (!(opts && opts.force) && String(depotId) === "__geo__" && depotHasCoords()) return;
     var dep = res && res.departure;
     if (!dep) {
       for (var i = 0; i < warehouses.length; i++) if (warehouses[i] && warehouses[i].departure) dep = warehouses[i];
@@ -2096,16 +2098,112 @@
     return depotLat != null && depotLon != null && isFinite(depotLat) && isFinite(depotLon);
   }
 
-  function openDepot() {
-    if (!warehouses.length) {
-      sh().toast("Список точек пуст. Их добавляет владелец в Доступах");
-      return;
+  /* GB-43: координаты курьера — LocationManager, иначе navigator.geolocation. */
+  function requestCourierGeo_() {
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      function ok(lat, lon, via) {
+        if (settled) return;
+        lat = Number(lat);
+        lon = Number(lon);
+        if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+          fail("Не удалось получить координаты");
+          return;
+        }
+        settled = true;
+        resolve({ lat: lat, lon: lon, via: via || "" });
+      }
+      function fail(msg) {
+        if (settled) return;
+        settled = true;
+        reject(new Error(msg || "Не удалось получить координаты"));
+      }
+      function fromNav() {
+        if (!(navigator && navigator.geolocation && navigator.geolocation.getCurrentPosition)) {
+          fail("Геолокация недоступна");
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          function (pos) {
+            ok(pos && pos.coords && pos.coords.latitude, pos && pos.coords && pos.coords.longitude, "navigator");
+          },
+          function (err) {
+            if (err && Number(err.code) === 1) fail("Доступ к геолокации запрещён");
+            else fail("Не удалось получить координаты");
+          },
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+        );
+      }
+      var tg = root.Telegram && root.Telegram.WebApp;
+      var lm = tg && tg.LocationManager;
+      if (!(lm && typeof lm.getLocation === "function")) {
+        fromNav();
+        return;
+      }
+      function onLoc(loc) {
+        if (loc && loc.latitude != null && loc.longitude != null) {
+          ok(loc.latitude, loc.longitude, "tg");
+        } else {
+          fromNav();
+        }
+      }
+      try {
+        if (typeof lm.init === "function" && !lm.isInited) {
+          lm.init(function () {
+            try { lm.getLocation(onLoc); } catch (eInitLoc) { fromNav(); }
+          });
+        } else {
+          lm.getLocation(onLoc);
+        }
+      } catch (eLm) {
+        fromNav();
+      }
+    });
+  }
+
+  /* GB-43: локальная точка выезда __geo__ (не setDepartureWarehouse / D1). */
+  async function applyMyLocation_(lat, lon) {
+    depotId = "__geo__";
+    depotName = "Моё местоположение";
+    depotAddr = "Моё местоположение (" + Number(lat).toFixed(5) + ", " + Number(lon).toFixed(5) + ")";
+    depotLat = Number(lat);
+    depotLon = Number(lon);
+    var route = rt();
+    if (route && route.state) route.state.depot = { lat: depotLat, lon: depotLon };
+    try { sh().closeTop("ok"); } catch (eClose) {}
+    paintRoute();
+    sh().toast("Точка выезда: моё местоположение");
+    var withAddr = (cour || []).filter(function (c) {
+      return String(c.address || "").trim() && !c.delivered;
+    });
+    if (withAddr.length) await buildPlan();
+  }
+
+  async function pickMyLocation() {
+    /* GB-43: повторное нажатие заново определяет координаты; при ошибке склад не трогаем. */
+    sh().toast("Определяю местоположение…");
+    try {
+      var g = await requestCourierGeo_();
+      await applyMyLocation_(g.lat, g.lon);
+    } catch (eGeo) {
+      sh().toast(String((eGeo && eGeo.message) || "Не удалось получить координаты"));
     }
-    var html = warehouses.map(function (w) {
-      var on = String(w.id) === String(depotId) || (!depotId && w.departure);
-      return '<button type="button" class="b-btn ' + (on ? "b-btn--main" : "b-btn--sec") + '" data-act="pr-dep" data-id="' + esc(w.id) + '" style="margin-top:8px">' +
-        esc((w.name || "Точка") + (w.address ? ", " + w.address : "")) + "</button>";
-    }).join("");
+  }
+
+  function openDepot() {
+    /* GB-43: «Моё местоположение» всегда, даже без складов. */
+    var geoOn = String(depotId) === "__geo__";
+    var html = '<button type="button" class="b-btn ' + (geoOn ? "b-btn--main" : "b-btn--sec") +
+      '" data-act="pr-dep-geo" style="margin-top:8px">Моё местоположение</button>';
+    if (warehouses.length) {
+      html += warehouses.map(function (w) {
+        var on = String(w.id) === String(depotId) || (!depotId && w.departure);
+        return '<button type="button" class="b-btn ' + (on ? "b-btn--main" : "b-btn--sec") + '" data-act="pr-dep" data-id="' + esc(w.id) + '" style="margin-top:8px">' +
+          esc((w.name || "Точка") + (w.address ? ", " + w.address : "")) + "</button>";
+      }).join("");
+    } else {
+      html += '<p class="b-note" style="margin-top:8px">Складов пока нет — можно выехать с текущего места</p>';
+    }
     sh().openSheet({ title: "Точка выезда", html: html });
   }
 
@@ -2116,7 +2214,8 @@
       res = await api().apiPost({ action: "setDepartureWarehouse", id: id, telegramId: u && u.id });
     } catch (eDep) { res = null; }
     if (!res || res.status !== "success") { sh().toast("Не сменилось"); return; }
-    applyDeparture(res);
+    /* GB-43: возврат со «Моё местоположение» на склад — force перетирает __geo__. */
+    applyDeparture(res, { force: true });
     sh().closeTop("ok");
     sh().toast("Точка выезда обновлена");
     paintRoute();
@@ -2359,7 +2458,10 @@
     var stops = route.state.routes[routeIndex] || [];
     var mins = route.estimateRouteMinutes(route.state.depot, stops);
     var t = "Маршрут курьера · " + stops.length + " точек\n";
-    t += "Выезд: " + route.normalizeAddressForMaps(depotAddr) + "\n";
+    /* GB-43: для __geo__ в тексте «Выезд» — «Моё местоположение», без normalize адреса. */
+    t += "Выезд: " + (String(depotId) === "__geo__"
+      ? (depotName || "Моё местоположение")
+      : route.normalizeAddressForMaps(depotAddr)) + "\n";
     t += "Ориентир по длине: " + route.formatMinutes(mins) + " (точнее смотри Яндекс)\n";
     t += "Порядок зафиксирован. В Яндексе НЕ жми Оптимизировать.\n\n";
     stops.forEach(function (s, i) {
@@ -2857,6 +2959,8 @@
       return true;
     }
     if (act === "pr-dep-open") { openDepot(); return true; }
+    /* GB-43: выбор «Моё местоположение» в листе точки выезда. */
+    if (act === "pr-dep-geo") { pickMyLocation(); return true; }
     if (act === "pr-dep") { setDepot(node.getAttribute("data-id")); return true; }
     if (act === "pr-cutter-ok") {
       var manual = document.getElementById("nxCutterManual");
