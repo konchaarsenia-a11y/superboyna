@@ -41,6 +41,14 @@
     return k === "product" || i.indexOf("prod_") === 0;
   }
 
+  /* GB-42 п.3: править/удалять только с texts или orderScreen; одного ai недостаточно. */
+  function canEditTemplates() {
+    var ax = root.BoinyaAccess;
+    if (!ax || !access) return false;
+    if (access.role === "owner") return true;
+    return ax.tabHas(access, "templatesScreen.texts") || ax.tabHas(access, "orderScreen");
+  }
+
   function slug(name) {
     return "prod_" + String(name || "")
       .toUpperCase()
@@ -149,8 +157,11 @@
         '<p class="b-note">' + esc(kindLabel(it.kind, it.id) + (it.id ? " · " + it.id : "")) + "</p>" +
         (preview ? '<p style="white-space:pre-wrap;margin:8px 0">' + esc(preview) + "</p>" : "") +
         '<div class="nx-actions"><button type="button" class="b-btn b-btn--sec" data-act="tpl-copy" data-i="' + idx + '">Копировать</button>' +
-        '<button type="button" class="b-btn b-btn--sec" data-act="tpl-edit" data-i="' + idx + '">Изменить</button>' +
-        '<button type="button" class="b-btn b-btn--sec" data-act="tpl-del" data-i="' + idx + '">Удалить</button></div></article>';
+        (canEditTemplates()
+          ? '<button type="button" class="b-btn b-btn--sec" data-act="tpl-edit" data-i="' + idx + '">Изменить</button>' +
+            '<button type="button" class="b-btn b-btn--sec" data-act="tpl-del" data-i="' + idx + '">Удалить</button>'
+          : "") +
+        "</div></article>";
     });
     if (form) {
       sh().dock('<div class="nx-actions"><button type="button" class="b-btn b-btn--sec" data-act="tpl-cancel">Отмена</button>' +
@@ -318,10 +329,8 @@
     var ok = await sh().confirm({ title: "Удалить шаблон", text: "Удалить шаблон «" + (it.title || it.id) + "»?", ok: "Удалить", cancel: "Отмена" });
     if (!ok) return;
     sh().toast("Удаляю…");
+    /* GB-42 п.6: один запрос с telegramId — без повторного delete без id при forbidden. */
     var res = await api().apiGet({ action: "deleteTemplate", id: String(it.id), telegramId: tid(), _: String(Date.now()) }, { timeoutMs: 35000, cacheTtlMs: 0 });
-    if (res && res.status !== "success" && (res.message === "forbidden" || res.message === "owner_only") && tid()) {
-      res = await api().apiGet({ action: "deleteTemplate", id: String(it.id), _: String(Date.now()) }, { timeoutMs: 35000, cacheTtlMs: 0 });
-    }
     if (!res || res.status !== "success") {
       var why = (res && res.message) || "ошибка";
       if (why === "canonical_owner_only") why = "канон опросника — только владелец";

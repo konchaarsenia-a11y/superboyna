@@ -100,3 +100,5 @@ jobs:
         run: node --test boinya-c/next/gb40-settings.test.mjs
       - name: GB-43 courier my location depot
         run: node --test boinya-c/next/gb43-courier-geo.test.mjs
+      - name: GB-42 templates canon / rights / b64
+        run: node --test boinya-c/next/gb42-templates.test.mjs

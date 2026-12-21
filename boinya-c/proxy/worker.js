@@ -2651,12 +2651,9 @@ async function handleActionInner_(action, params, env, url, ctx) {
   if (a === "startCuttingSession" || a === "finishCutting" || a === "prepareFinishCutting") {
     return { status: "success", sandbox: true, wrote: 1, action: a };
   }
+  /* GB-42 п.10/16: listTemplates — единый ключ, фильтр kind в ответе. */
   if (a === "listTemplates") {
-    const key = params.kind ? "listTemplates:" + String(params.kind) : "listTemplates";
-    const hit = await getSnapRaw_(env, key);
-    if (hit) return hit;
-    const base = await getSnapRaw_(env, "listTemplates");
-    if (base) return base;
+    return listTemplatesSnap_(env, params);
   }
   if (a === "listD1Clients") {
     return listD1Clients_(env);
@@ -25222,9 +25219,9 @@ async function cutoverFastRead_(a, params, env) {
     }
     if (a === "resolveDayForDate") return resolveDay_(params, env);
     // getMyAccess — только live GAS (см. handleCutover_), здесь не stub'им role:all
+    /* GB-42 п.10/16: чтение шаблонов только из listTemplates (+ фильтр kind). */
     if (a === "listTemplates") {
-      const key = params.kind ? "listTemplates:" + String(params.kind) : "listTemplates";
-      return (await getSnapRaw_(env, key)) || (await getSnapRaw_(env, "listTemplates"));
+      return listTemplatesSnap_(env, params);
     }
     if (
       a === "listDeferred" ||
@@ -25540,14 +25537,8 @@ async function cutoverStoreRead_(a, params, env, payload) {
     if (payload.month) await putSnap_(env, "monthOverview:" + payload.month, payload);
     return;
   }
+  /* GB-42 п.10: не писать в listTemplates:<kind> — kind живёт в записи. */
   if (a === "listTemplates" && params.kind) {
-    if (isMetaD1PrimaryCanon_(env)) {
-      try {
-        const prevT = await getSnapRaw_(env, "listTemplates:" + params.kind);
-        if (prevT && Array.isArray(prevT.items) && prevT.items.length) return;
-      } catch (eT) {}
-    }
-    await putSnap_(env, "listTemplates:" + params.kind, payload);
     return;
   }
   if (a === "listAccess" || a === "listSurvey" || a === "listTemplates") {
@@ -29600,6 +29591,14 @@ async function upsertInList_(env, snapKey, arrKey, params, idField) {
   else arr.push(row);
   list.status = "success";
   list.count = arr.length;
+  /* GB-42 п.14: listTemplates — source/d1 + updatedAt, без sandbox:true. */
+  if (snapKey === "listTemplates") {
+    delete list.sandbox;
+    list.source = "d1";
+    list.updatedAt = new Date().toISOString();
+    await putSnap_(env, snapKey, list);
+    return { status: "success", source: "d1", wrote: 1, id: id, updatedAt: list.updatedAt };
+  }
   list.sandbox = true;
   await putSnap_(env, snapKey, list);
   return { status: "success", sandbox: true, wrote: 1, id: id };
@@ -29617,6 +29616,14 @@ async function deleteFromList_(env, snapKey, arrKey, params, idField) {
   list[arrKey] = arr;
   list.items = arr;
   list.count = arr.length;
+  /* GB-42 п.14: listTemplates — source/d1 + updatedAt, без sandbox:true. */
+  if (snapKey === "listTemplates") {
+    delete list.sandbox;
+    list.source = "d1";
+    list.updatedAt = new Date().toISOString();
+    await putSnap_(env, snapKey, list);
+    return { status: "success", source: "d1", wrote: before - arr.length, updatedAt: list.updatedAt };
+  }
   list.sandbox = true;
   await putSnap_(env, snapKey, list);
   return { status: "success", sandbox: true, wrote: before - arr.length };
@@ -29731,11 +29738,103 @@ async function mutatePartners_(action, params, env) {
   };
 }
 
+/* GB-42 п.9: UTF-8 base64 → строка (titleB64 / bodyB64). */
+function decodeUtf8B64_(s) {
+  const raw = String(s || "").trim();
+  if (!raw) return "";
+  try {
+    const bin = atob(raw);
+    const bytes = Uint8Array.from(bin, function (c) {
+      return c.charCodeAt(0);
+    });
+    return new TextDecoder("utf-8").decode(bytes);
+  } catch (e1) {
+    try {
+      return decodeURIComponent(escape(atob(raw)));
+    } catch (e2) {
+      return "";
+    }
+  }
+}
+
+/* GB-42 п.10/16/19: единый snap listTemplates; kind — поле записи, опциональный фильтр. */
+async function listTemplatesSnap_(env, params) {
+  const snap = (await getSnapRaw_(env, "listTemplates")) || { status: "success", items: [] };
+  let items = snap.items || snap.templates || [];
+  if (!Array.isArray(items)) items = [];
+  const want = params && params.kind ? String(params.kind).toLowerCase().trim() : "";
+  if (want) {
+    items = items.filter(function (it) {
+      const k = String((it && it.kind) || "").toLowerCase();
+      const id = String((it && it.id) || "").toLowerCase();
+      if (k === want) return true;
+      if (want === "survey" && id.indexOf("survey_") === 0) return true;
+      if (want === "product" && id.indexOf("prod_") === 0) return true;
+      if (
+        want === "text" &&
+        k !== "survey" &&
+        k !== "product" &&
+        id.indexOf("survey_") !== 0 &&
+        id.indexOf("prod_") !== 0
+      ) {
+        return true;
+      }
+      return false;
+    });
+  }
+  return Object.assign({}, snap, {
+    status: "success",
+    items: items,
+    templates: items,
+    count: items.length
+  });
+}
+
 async function mutateTemplates_(action, params, env) {
-  const kind = params.kind ? "listTemplates:" + String(params.kind) : "listTemplates";
+  params = Object.assign({}, params || {});
+  /* GB-42 п.9: раскодировать titleB64/bodyB64 до записи. */
+  if (params.titleB64) {
+    const t = decodeUtf8B64_(params.titleB64);
+    if (t) params.title = t;
+  }
+  if (params.bodyB64) {
+    const b = decodeUtf8B64_(params.bodyB64);
+    if (b) params.body = b;
+  }
+  delete params.titleB64;
+  delete params.bodyB64;
+  delete params.action;
+  delete params._;
+  if (action === "saveTemplate") {
+    /* GB-42 п.13: валидация body/kind/лимитов. */
+    let title = String(params.title != null ? params.title : "").trim();
+    let body = String(params.body != null ? params.body : "").trim();
+    let kind = String(params.kind != null ? params.kind : "text").toLowerCase().trim() || "text";
+    if (["text", "survey", "product"].indexOf(kind) < 0) {
+      return { status: "error", message: "Недопустимый тип шаблона (text/survey/product)" };
+    }
+    if (!body) return { status: "error", message: "Пустой текст шаблона" };
+    if (title.length > 200) return { status: "error", message: "Название длиннее 200 символов" };
+    if (body.length > 8000) return { status: "error", message: "Текст длиннее 8000 символов" };
+    params.title = title || "Без названия";
+    params.body = body;
+    params.kind = kind;
+  }
+  /* GB-42 п.10/11: писать/удалять только в listTemplates (kind в записи). */
+  const snapKey = "listTemplates";
   let res;
-  if (action === "deleteTemplate") res = await deleteFromList_(env, kind, "items", params, "id");
-  else res = await upsertInList_(env, kind, "items", params, "id");
+  if (action === "deleteTemplate") {
+    res = await deleteFromList_(env, snapKey, "items", params, "id");
+    /* GB-42 п.11: переходный период — чистить совпадение в listTemplates:survey. */
+    try {
+      const legacy = await getSnapRaw_(env, "listTemplates:survey");
+      if (legacy && Array.isArray(legacy.items) && legacy.items.length) {
+        await deleteFromList_(env, "listTemplates:survey", "items", params, "id");
+      }
+    } catch (eLeg) {}
+  } else {
+    res = await upsertInList_(env, snapKey, "items", params, "id");
+  }
   if (res && res.status === "success") {
     res.sandbox = false;
     res.d1Verified = true;
@@ -42645,7 +42744,7 @@ async function stageNEnsure_(env) {
   }
   await empty("listDeferred", "items");
   await empty("listSurvey", "items");
-  await empty("listTemplates", "items");
+  /* GB-42 п.15: stage-N больше не импортирует listTemplates / listTemplates:survey. */
   await empty("listAccess", "people");
   await empty("listCouriers", "items");
   await empty("listBugReports", "items");
@@ -42696,7 +42795,6 @@ async function stageNEnsure_(env) {
     let rows = [];
     if (key === "listDeferred") rows = mapDeferred(live.deferred);
     else if (key === "listSurvey") rows = live.surveys || [];
-    else if (key === "listTemplates") rows = live.templates || [];
     else if (key === "listAccess") {
       field = "people";
       rows = live.access || [];
@@ -42708,15 +42806,6 @@ async function stageNEnsure_(env) {
     await putSnap_(env, key, body);
     imported.push(key + ":" + rows.length);
     counts[key] = rows.length;
-    if (key === "listTemplates") {
-      const surveyTpl = rows.filter(function (t) {
-        return /survey/i.test(String(t.kind || "")) || /survey_/i.test(String(t.id || ""));
-      });
-      const prevS = await getSnapRaw_(env, "listTemplates:survey");
-      if (!(prevS && Array.isArray(prevS.items) && prevS.items.length)) {
-        await putSnap_(env, "listTemplates:survey", { status: "success", items: surveyTpl, fromStageN: true });
-      }
-    }
   }
   return { imported: imported, needed: need, error: errors.join("; "), counts: counts };
 }
@@ -42953,7 +43042,8 @@ async function stageNSurvey_(env, opts) {
   if (!already || typeof already !== "object" || Array.isArray(already)) already = {};
   const snap = (await getSnapRaw_(env, "listSurvey")) || { items: [] };
   const items = Array.isArray(snap.items) ? snap.items : [];
-  const tplSnap = (await getSnapRaw_(env, "listTemplates:survey")) || (await getSnapRaw_(env, "listTemplates")) || {};
+  /* GB-42 п.19: автоопросники читают listTemplates с фильтром kind=survey. */
+  const tplSnap = (await listTemplatesSnap_(env, { kind: "survey" })) || {};
   const templates = tplSnap.items || tplSnap.templates || [];
   const access = (await getSnapRaw_(env, "listAccess")) || {};
   const people = access.people || [];
