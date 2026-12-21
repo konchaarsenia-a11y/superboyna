@@ -2466,9 +2466,10 @@
   async function loadPayTpl() {
     if (payTplCache.at && Date.now() - payTplCache.at < 60000 && payTplCache.text) return payTplCache.text;
     var logic = root.BoinyaWeekLogic;
+    /* GB-40 п.12: единый запасной текст с реквизитами (как в worker/week-logic). */
     var fallback = logic && logic.defaultPayRequisitesTemplate
       ? logic.defaultPayRequisitesTemplate()
-      : "Здравствуйте! К оплате {amount} BYN.";
+      : "Здравствуйте! К оплате {amount} BYN.\n\nРеквизиты для оплаты:\n[укажите реквизиты в Настройках]";
     try {
       var res = await api().apiGet({ action: "getPayRequisitesTemplate", _: String(Date.now()) }, { timeoutMs: 8000, cacheTtlMs: 30000 });
       if (res && res.status === "success" && res.template) {

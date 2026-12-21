@@ -1134,7 +1134,8 @@ const AUTH_OWNER_RE = new RegExp(
     "repairSubscriptionCards|lookupClient|unlockPpCostBreakdown|setupWeekendFormulas|savePartner|deletePartner|addPricePosition|" +
     "repair(?!Surveys$)[A-Za-z0-9_]*|heal[A-Za-z0-9_]*|wipe[A-Za-z0-9_]*|undelete[A-Za-z0-9_]*|restore[A-Za-z0-9_]*|" +
     "force(?!SurveyRemind$)[A-Za-z0-9_]*|seed[A-Za-z0-9_]*|reseed[A-Za-z0-9_]*|dedupe[A-Za-z0-9_]*|scrub[A-Za-z0-9_]*|" +
-    "materializeWeekForce|migrateCrm[A-Za-z0-9_]*|saveWarehouse|deleteWarehouse|setDepartureWarehouse|listRawCosts|saveRawCost|promoteRawCostToPrice|savePieceBatch|deletePieceBatch|publishRetailFromCosts)$"
+    /* GB-40 п.11: savePayRequisitesTemplate — только владелец (не manager). */
+    "materializeWeekForce|migrateCrm[A-Za-z0-9_]*|saveWarehouse|deleteWarehouse|setDepartureWarehouse|savePayRequisitesTemplate|listRawCosts|saveRawCost|promoteRawCostToPrice|savePieceBatch|deletePieceBatch|publishRetailFromCosts)$"
   );
 // orders-pack2: #25 — finishFullWeek по вкладке finishWeekScreen (не только owner)
 // v71116014: «Задачи ☰» (deferredScreen) больше не даёт saveOrder и т.п. — только действия с отложенным.
@@ -2026,8 +2027,9 @@ async function handleAction_(action, params, env, url, ctx, request) {
   if (a === "addPricePosition") return addPricePosition_(params, env, actor);
   if (a === "listWarehouses") return listWarehouses_(env);
   if (a === "saveWarehouse") return saveWarehouse_(params, actor, env);
-  if (a === "deleteWarehouse") return deleteWarehouse_(params, env);
-  if (a === "setDepartureWarehouse") return setDepartureWarehouse_(params, env);
+  /* GB-40 п.9: actor в delete/setDeparture — явная проверка владельца внутри. */
+  if (a === "deleteWarehouse") return deleteWarehouse_(params, env, actor);
+  if (a === "setDepartureWarehouse") return setDepartureWarehouse_(params, env, actor);
   /* settings-req-h1 / courier-req-h1 */
   if (a === "getPayRequisitesTemplate") return getPayRequisitesTemplate_(env);
   if (a === "savePayRequisitesTemplate") return savePayRequisitesTemplate_(params, actor, env);
@@ -5477,7 +5479,8 @@ async function getPayRequisitesTemplate_(env) {
 }
 
 async function savePayRequisitesTemplate_(params, actor, env) {
-  if (!(actor && (actor.isOwner || actor.role === "owner" || actor.role === "manager"))) {
+  /* GB-40 п.11: только владелец — manager не перезаписывает реквизиты. */
+  if (!(actor && (actor.isOwner || actor.role === "owner"))) {
     return { status: "error", message: "forbidden" };
   }
   let text = params && params.template != null ? String(params.template) : "";
@@ -5490,7 +5493,8 @@ async function savePayRequisitesTemplate_(params, actor, env) {
   const snap = {
     template: text,
     updatedAt: new Date().toISOString(),
-    updatedBy: String((actor && actor.telegramId) || (params && params.telegramId) || ""),
+    /* GB-40: resolveActor_ отдаёт tid (не telegramId) — пишем автора корректно. */
+    updatedBy: String((actor && (actor.tid || actor.telegramId)) || (params && (params._actorTid || params.telegramId)) || ""),
     deployMarker: "settings-req-h1"
   };
   try {
@@ -5523,15 +5527,25 @@ async function saveWarehouse_(params, actor, env) {
   const id = "wh_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const activeN = await env.DB.prepare("SELECT COUNT(*) AS n FROM warehouses WHERE active = 1").first();
   const dep = !activeN || Number(activeN.n) === 0 ? 1 : 0;
+  /* GB-40 п.7: resolveActor_ отдаёт tid (не telegramId); _actorTid — запас после AUTH gate. */
+  const createdBy = String(
+    (actor && (actor.tid || actor.telegramId)) ||
+      (params && (params._actorTid || params.actorId || params.telegramId)) ||
+      ""
+  );
   await env.DB.prepare(
     "INSERT INTO warehouses (id, name, address, lat, lon, active, is_departure, created_at, created_by) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)"
   )
-    .bind(id, name, address, lat, lon, dep, new Date().toISOString(), String((actor && actor.tid) || (params && params.actorId) || ""))
+    .bind(id, name, address, lat, lon, dep, new Date().toISOString(), createdBy)
     .run();
   return listWarehouses_(env);
 }
 
-async function deleteWarehouse_(params, env) {
+async function deleteWarehouse_(params, env, actor) {
+  /* GB-40 п.9: явная проверка владельца внутри (не только AUTH_OWNER_RE). */
+  if (!(actor && (actor.isOwner || actor.role === "owner"))) {
+    return { status: "error", message: "forbidden" };
+  }
   if (!env || !env.DB) return { status: "error", message: "нет базы" };
   await ensureWarehouses_(env);
   const id = String((params && (params.id || params.warehouseId)) || "").trim();
@@ -5550,7 +5564,11 @@ async function deleteWarehouse_(params, env) {
   return listWarehouses_(env);
 }
 
-async function setDepartureWarehouse_(params, env) {
+async function setDepartureWarehouse_(params, env, actor) {
+  /* GB-40 п.9: явная проверка владельца внутри (не только AUTH_OWNER_RE). */
+  if (!(actor && (actor.isOwner || actor.role === "owner"))) {
+    return { status: "error", message: "forbidden" };
+  }
   if (!env || !env.DB) return { status: "error", message: "нет базы" };
   await ensureWarehouses_(env);
   const id = String((params && (params.id || params.warehouseId)) || "").trim();
