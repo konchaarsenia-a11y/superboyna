@@ -216,9 +216,10 @@
 
   /* settings-req-h1: шаблон реквизитов с {amount}, хранится в D1 */
   function payReqTplHtml() {
+    /* GB-40 п.12: единый запасной текст с реквизитами (как в worker/week-logic). */
     var def = (L() && L().defaultPayRequisitesTemplate)
       ? L().defaultPayRequisitesTemplate()
-      : "Здравствуйте! К оплате {amount} BYN.";
+      : "Здравствуйте! К оплате {amount} BYN.\n\nРеквизиты для оплаты:\n[укажите реквизиты в Настройках]";
     var val = payReqTpl || def;
     var html = '<p class="b-lbl" style="margin-top:16px">Реквизиты для курьера</p>';
     html += '<article class="b-card">';
