@@ -1244,6 +1244,131 @@ function authGasEnvelope_(env, actor) {
   }
   return o;
 }
+
+// maintenance-mode 2026-12-22
+const PARTNER_MAINT_MSG_ = "Ведутся технические работы";
+const PARTNER_MAINT_HANDLE_ = "@one_more_person_228";
+const PARTNER_MAINT_URL_ = "https://t.me/one_more_person_228";
+const PARTNER_MAINT_IMAGE_ = "https://konchaarsenia-a11y.github.io/superboyna/varka/assets/maintenance.jpg";
+const PARTNER_MAINT_OWNER_TIDS_ = ["650923866", "827494606"];
+
+function partnerMaintenanceFlag_(raw) {
+  // maintenance-mode 2026-12-22
+  if (typeof raw === "string") {
+    try { raw = JSON.parse(raw); } catch (eParse) { raw = null; }
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {
+      on: false,
+      allowOwners: true,
+      msg: PARTNER_MAINT_MSG_,
+      contactHandle: PARTNER_MAINT_HANDLE_,
+      contactUrl: PARTNER_MAINT_URL_,
+      imageUrl: PARTNER_MAINT_IMAGE_
+    };
+  }
+  return {
+    on: raw.on === true,
+    allowOwners: raw.allowOwners !== false,
+    msg: raw.msg ? String(raw.msg) : PARTNER_MAINT_MSG_,
+    contactHandle: raw.contactHandle ? String(raw.contactHandle) : PARTNER_MAINT_HANDLE_,
+    contactUrl: raw.contactUrl ? String(raw.contactUrl) : PARTNER_MAINT_URL_,
+    imageUrl: raw.imageUrl ? String(raw.imageUrl) : PARTNER_MAINT_IMAGE_
+  };
+}
+
+async function readPartnerMaintenance_(env) {
+  // maintenance-mode 2026-12-22
+  let raw = null;
+  try { raw = await getSnapRaw_(env, "partnerMaintenance"); } catch (eRead) { raw = null; }
+  return partnerMaintenanceFlag_(raw);
+}
+
+function partnerMaintenancePayload_(flag) {
+  // maintenance-mode 2026-12-22
+  const f = flag || partnerMaintenanceFlag_(null);
+  return {
+    status: "maintenance",
+    maintenance: true,
+    message: f.msg || PARTNER_MAINT_MSG_,
+    contactHandle: f.contactHandle || PARTNER_MAINT_HANDLE_,
+    contactUrl: f.contactUrl || PARTNER_MAINT_URL_,
+    imageUrl: f.imageUrl || PARTNER_MAINT_IMAGE_
+  };
+}
+
+function partnerMaintenanceOwnerTid_(tid) {
+  // maintenance-mode 2026-12-22
+  return PARTNER_MAINT_OWNER_TIDS_.indexOf(String(tid || "").trim()) >= 0;
+}
+
+async function partnerMaintenanceSignedOwner_(params, env) {
+  // maintenance-mode 2026-12-22
+  params = params && typeof params === "object" ? params : {};
+  const initData = String(params.initData || params._tg || "");
+  const tgLogin = String(params.tgLogin || "");
+  const deskSess = String(params.desktopSession || params.deskSession || "");
+  let v = null;
+  try {
+    if (initData) v = await verifyTgInitData_(initData, env);
+    else if (tgLogin) {
+      v = await verifyTgLoginWidget_(tgLogin, env);
+      if (!(v && v.ok) && deskSess) v = await verifyDesktopSession_(deskSess, env);
+    } else if (deskSess) v = await verifyDesktopSession_(deskSess, env);
+  } catch (eSign) {
+    v = null;
+  }
+  if (!(v && v.ok && v.user && v.user.id != null)) return false;
+  return partnerMaintenanceOwnerTid_(v.user.id);
+}
+
+function partnerMaintenanceBotCaption_(flag) {
+  // maintenance-mode 2026-12-22
+  const f = flag || partnerMaintenanceFlag_(null);
+  const msg = String(f.msg || PARTNER_MAINT_MSG_);
+  const head = /[.!?…]$/.test(msg) ? msg : msg + ".";
+  return head + "\nПо любым вопросам писать " + String(f.contactHandle || PARTNER_MAINT_HANDLE_);
+}
+
+function partnerMaintenanceBotMarkup_(flag) {
+  // maintenance-mode 2026-12-22
+  const f = flag || partnerMaintenanceFlag_(null);
+  const handle = String(f.contactHandle || PARTNER_MAINT_HANDLE_);
+  const url = String(f.contactUrl || PARTNER_MAINT_URL_);
+  return { inline_keyboard: [[{ text: "Написать " + handle, url: url }]] };
+}
+
+async function partnerMaintenanceBotBlock_(update, env) {
+  // maintenance-mode 2026-12-22
+  const flag = await readPartnerMaintenance_(env);
+  if (!flag || flag.on !== true) return null;
+  update = update || {};
+  const cq = update.callback_query;
+  let from = null;
+  let chatId = "";
+  let callbackId = "";
+  let relevant = false;
+  if (cq) {
+    from = cq.from || {};
+    const msg = cq.message || {};
+    chatId = msg.chat && msg.chat.id != null ? String(msg.chat.id) : "";
+    if (!chatId && from.id != null) chatId = String(from.id);
+    callbackId = cq.id != null ? String(cq.id) : "";
+    relevant = true;
+  } else {
+    const msg = update.message || update.edited_message || null;
+    const text = String((msg && msg.text) || "").trim();
+    if (msg && text) {
+      from = msg.from || {};
+      chatId = msg.chat && msg.chat.id != null ? String(msg.chat.id) : "";
+      relevant = true;
+    }
+  }
+  if (!relevant) return null;
+  const tid = String((from && from.id) || "").trim();
+  if (flag.allowOwners !== false && partnerMaintenanceOwnerTid_(tid)) return null;
+  return { chatId: chatId, callbackId: callbackId, flag: flag };
+}
 /* =================== /AUTH =================== */
 
 /** Varka Mini App: HTML с правильным Content-Type (не jsDelivr — там text/plain). */
@@ -1831,6 +1956,20 @@ async function handleAction_(action, params, env, url, ctx, request) {
   }
   if (a === "startDesktopAuth") return startDesktopAuth_(env, request);
   if (a === "pollDesktopAuth") return pollDesktopAuth_(params, env);
+  // maintenance-mode 2026-12-22
+  let partnerMaintBypass = false;
+  if (/^partner/i.test(a)) {
+    let maintFlag = null;
+    try { maintFlag = await readPartnerMaintenance_(env); } catch (eMaint) { maintFlag = null; }
+    if (maintFlag && maintFlag.on === true) {
+      let bypass = false;
+      if (maintFlag.allowOwners !== false) {
+        try { bypass = await partnerMaintenanceSignedOwner_(params, env); } catch (eBy) { bypass = false; }
+      }
+      if (!bypass) return partnerMaintenancePayload_(maintFlag);
+      partnerMaintBypass = true;
+    }
+  }
   const actor = await resolveActor_(params, env);
   if (actor.tid) {
     params._actorTid = actor.tid;
@@ -1930,6 +2069,10 @@ async function handleAction_(action, params, env, url, ctx, request) {
     // partner-admin-role: owner без owner all не получает чужие точки, ники и Telegram ID.
     if (partnerScope && partnerScope.level === "points" && out && out.status === "success") {
       out = partnerAdminScopePayload_(a, out, partnerScope.pointIds);
+    }
+    // maintenance-mode 2026-12-22
+    if (partnerMaintBypass && a === "partnerListAdmin" && out && out.status === "success") {
+      out = Object.assign({}, out, { maintenanceOn: true });
     }
     return out;
   }
@@ -34734,6 +34877,56 @@ async function telegramSendPartnerBot_(env, chatId, text, markup) {
   }
 }
 
+async function telegramSendPartnerPhoto_(env, chatId, photo, caption, markup) {
+  // maintenance-mode 2026-12-22
+  const token = getPartnerBotTokenWorker_(env);
+  const id = chatId != null ? String(chatId).trim() : "";
+  if (!token || !id || !photo) return { ok: false, error: "no_token_or_chat" };
+  try {
+    const payload = {
+      chat_id: id,
+      photo: String(photo),
+      caption: String(caption || "").slice(0, 1000)
+    };
+    if (markup) payload.reply_markup = markup;
+    const res = await fetch("https://api.telegram.org/bot" + token + "/sendPhoto", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const body = await res.json();
+    console.log("telegramSendPartnerPhoto_", JSON.stringify({
+      ok: !!(body && body.ok),
+      error_code: body && body.error_code,
+      description: body && body.description
+    }));
+    return body;
+  } catch (e) {
+    console.log("telegramSendPartnerPhoto_", JSON.stringify({
+      ok: false,
+      error_code: "fetch_failed",
+      description: String(e && e.message ? e.message : e)
+    }));
+    return { ok: false, error: String(e && e.message ? e.message : e) };
+  }
+}
+
+async function partnerMaintenanceBotReply_(env, chatId, flag) {
+  // maintenance-mode 2026-12-22
+  const f = flag || partnerMaintenanceFlag_(null);
+  const caption = partnerMaintenanceBotCaption_(f);
+  const markup = partnerMaintenanceBotMarkup_(f);
+  let sent = null;
+  try {
+    sent = await telegramSendPartnerPhoto_(env, chatId, f.imageUrl || PARTNER_MAINT_IMAGE_, caption, markup);
+  } catch (ePhoto) {
+    sent = { ok: false, error: String(ePhoto && ePhoto.message ? ePhoto.message : ePhoto) };
+  }
+  if (!sent || sent.ok !== true) {
+    try { await telegramSendPartnerBot_(env, chatId, caption, markup); } catch (eText) {}
+  }
+}
+
 var PARTNER_VARKA_BROADCAST_ID_ = "varka-paid-2026-10";
 var PARTNER_VARKA_BROADCAST_KEY_ = "vp1";
 var PARTNER_VARKA_BROADCAST_TEXT_ =
@@ -35247,6 +35440,18 @@ async function handleGoodboyTelegramWebhook_(request, env, ctx) {
   }
   let update = {};
   try { update = await request.json(); } catch (e) { update = {}; }
+  // maintenance-mode 2026-12-22
+  let maintBlock = null;
+  try { maintBlock = await partnerMaintenanceBotBlock_(update, env); } catch (eMaint) { maintBlock = null; }
+  if (maintBlock) {
+    if (maintBlock.chatId) {
+      try { await partnerMaintenanceBotReply_(env, maintBlock.chatId, maintBlock.flag); } catch (eMaintSend) {}
+    }
+    if (maintBlock.callbackId) {
+      try { await partnerAnswerCallback_(env, maintBlock.callbackId, ""); } catch (eMaintCb) {}
+    }
+    return new Response("ok");
+  }
   const cq = update && update.callback_query;
   if (!cq) {
     const msg = (update && (update.message || update.edited_message)) || null;
