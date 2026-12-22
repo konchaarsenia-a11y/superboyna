@@ -153,9 +153,10 @@ test("partner-cut-plan-h1: unknown order type with grams still counts", () => {
   assert.equal(dryOf(items, /Л[ЁЕ]ГК/), 40);
 });
 
-test("partner-cut-plan-h1: partnerOrderDate_ reads dateIso", () => {
+test("partner-cut-plan-h1 / GB-45: partnerOrderDate_ только deliverDateIso", () => {
   const fx = fixture();
-  assert.equal(fx.partnerOrderDate_({ dateIso: "2026-11-16" }), "2026-11-16");
+  // GB-45 п.8: без фолбэка на dateIso / date
+  assert.equal(fx.partnerOrderDate_({ dateIso: "2026-11-16" }), "");
   assert.equal(fx.partnerOrderDate_({ deliverDateIso: "2026-11-17" }), "2026-11-17");
-  assert.equal(fx.partnerOrderDate_({ date: "2026-11-18" }), "2026-11-18");
+  assert.equal(fx.partnerOrderDate_({ date: "2026-11-18" }), "");
 });

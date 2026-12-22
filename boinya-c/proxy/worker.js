@@ -6217,15 +6217,32 @@ async function getSnapRaw_(env, key) {
 async function putSnap_(env, key, payload) {
   if (!env || !env.DB || !payload) return;
   const now = new Date().toISOString();
+  const k = String(key || "");
+  // GB-45 п.16: партнёрские бэкапы — 1 последний на тип перед перезаписью
+  if (k === "partnerListAdmin" || k === "partnerOrders") {
+    try {
+      const prev = await getSnapRaw_(env, k);
+      if (prev) {
+        const bak = k + "Backup:latest";
+        await env.DB.prepare(
+          `INSERT INTO snap_cache (cache_key, payload, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at`
+        )
+          .bind(bak, JSON.stringify(prev), now)
+          .run();
+        await rotateSnapBackups_(env, bak);
+      }
+    } catch (eBak) {}
+  }
   await env.DB.prepare(
     `INSERT INTO snap_cache (cache_key, payload, updated_at) VALUES (?, ?, ?)
      ON CONFLICT(cache_key) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at`
   )
-    .bind(key, JSON.stringify(payload), now)
+    .bind(k, JSON.stringify(payload), now)
     .run();
   /* GB-44 п.20: ротация бэкапов — оставить только текущий ключ семейства. */
   try {
-    await rotateSnapBackups_(env, String(key || ""));
+    await rotateSnapBackups_(env, k);
   } catch (eRot) {}
 }
 
@@ -14098,16 +14115,8 @@ function partnerOrderIsClosed_(order) {
 }
 
 function partnerOrderDate_(order) {
-  // partner-cut-plan-h1: день доставки — deliverDateIso или dateIso (Varka часто пишет dateIso).
-  return String(
-    (order &&
-      (order.deliverDateIso ||
-        order.dateIso ||
-        order.date ||
-        order.deliveryDate ||
-        order.delivery_date)) ||
-      ""
-  ).slice(0, 10);
+  // GB-45 п.8: только deliverDateIso — без фолбэка на dateIso подачи
+  return String((order && order.deliverDateIso) || "").slice(0, 10);
 }
 
 async function openDatedPartnerOrders_(env) {
@@ -14441,17 +14450,29 @@ async function partnerOrderAlreadyStored_(env, order) {
   if (!env || !env.DB || !order) return false;
   const date = partnerOrderDate_(order);
   const key = partnerPointKey_(order.locationName || order.userName || "");
-  if (!date || !key) return false;
+  const poId = String((order && order.id) || "").trim();
+  if (!date) return false;
   try {
     const q = await env.DB.prepare(
-      "SELECT client, note, address FROM orders WHERE status = 'active' AND date_iso = ? LIMIT 200"
+      "SELECT client, note, address, meta_json, source, id FROM orders WHERE status = 'active' AND date_iso = ? LIMIT 200"
     )
       .bind(date)
       .all();
     const rows = (q && q.results) || [];
     for (let i = 0; i < rows.length; i++) {
-      if (partnerRowMatchesOrder_(rows[i], order)) return true;
-      if (partnerNetworkRowDup_(rows[i], order)) return true;
+      const row = rows[i];
+      if (!row) continue;
+      // GB-45 п.8: реальная строка с partnerOrderId — не дублировать виртуальной
+      if (poId) {
+        if (String(row.id || "") === "PARTNER:" + poId) return true;
+        try {
+          const meta = JSON.parse(row.meta_json || "{}") || {};
+          if (String(meta.partnerOrderId || "") === poId) return true;
+        } catch (eMeta) {}
+      }
+      if (!key) continue;
+      if (partnerRowMatchesOrder_(row, order)) return true;
+      if (partnerNetworkRowDup_(row, order)) return true;
     }
     return false;
   } catch (eHas) {
@@ -14515,11 +14536,16 @@ async function appendPartnerOrdersForDate_(env, clients, dateIso, day) {
     return Array.isArray(clients) ? clients.slice() : [];
   }
   const list = dropPartnerNetworkDupes_(clients, orders, date);
-  orders.forEach(function (o) {
-    if (partnerOrderDate_(o) !== date) return;
-    if (partnerOrderListed_(list, o)) return;
+  for (let oi = 0; oi < orders.length; oi++) {
+    const o = orders[oi];
+    if (partnerOrderDate_(o) !== date) continue;
+    if (partnerOrderListed_(list, o)) continue;
+    // GB-45 п.8: если уже есть реальная строка в orders — виртуалку не подмешиваем
+    try {
+      if (await partnerOrderAlreadyStored_(env, o)) continue;
+    } catch (eSt) {}
     list.push(partnerClientFromOrder_(o, day || ""));
-  });
+  }
   return list;
 }
 
@@ -18740,6 +18766,48 @@ async function setDelivered_(params, env, ctx) {
       try { await side; } catch (eSide) {}
     }
   }
+  // GB-45 п.8: курьер delivered → sync partnerOrders + listDeferred
+  if (delivered) {
+    try {
+      const po =
+        String(params.partnerOrderId || params.po || "").trim() ||
+        "";
+      let packPo = null;
+      try {
+        packPo = await getSnapRaw_(env, "partnerOrders");
+      } catch (ePo) {
+        packPo = null;
+      }
+      const ordersPo = (packPo && packPo.orders) || [];
+      const hits = partnerDeleteTargets_(
+        ordersPo,
+        client,
+        iso,
+        po
+      );
+      for (let hi = 0; hi < hits.length; hi++) {
+        const oid = String((hits[hi] && hits[hi].id) || "");
+        if (!oid) continue;
+        for (let j = 0; j < ordersPo.length; j++) {
+          if (String(ordersPo[j].id) !== oid) continue;
+          ordersPo[j] = Object.assign({}, ordersPo[j], {
+            status: "delivered",
+            statusAt: now
+          });
+        }
+        await partnerPatchListDeferredStatus_(env, {
+          partnerOrderId: oid,
+          orderStatus: "delivered"
+        });
+        await partnerSyncOrdersRowStatus_(env, oid, "delivered");
+      }
+      if (hits.length && packPo) {
+        packPo.orders = ordersPo;
+        packPo._d1TouchedAt = Date.now();
+        await putSnap_(env, "partnerOrders", packPo);
+      }
+    } catch (ePoSync) {}
+  }
   return { status: "success", sandbox: true, wrote: 1, delivered: delivered, track: track || "" };
 }
 
@@ -20580,7 +20648,9 @@ function partnerActorGrantBlock_(admin, params) {
     partnerCanWriteAccess_({
       telegramId: actorTid,
       actorUsername: actorUser,
-      _actorRole: params && params._actorRole
+      _actorRole: params && params._actorRole,
+      // GB-45 / Партнёрка-2 п.3: прокинуть _authVerified в canWrite
+      _authVerified: params && params._authVerified
     })
   ) {
     return "";
@@ -20857,7 +20927,7 @@ function partnerInactivePointIds_(points) {
 function partnerPickActivePoint_(p) {
   if (!p || !p.id) return null;
   if (partnerPointInactive_(p)) return null; // partner-afk-h1
-  if (String(p.networkId || "") === "net_firedog" || p.id === "pt_firedog_1") return null;
+  // GB-45 п.7: без жёсткого скрытия firedog
   if (String(p.networkId || "") === "net_bowwow") return null;
   const out = {
     id: p.id,
@@ -20916,8 +20986,9 @@ function partnerBuildGetMeFromAdmin_(admin, params) {
     pointsOut.forEach(function (pt) {
       if (pt && pt.networkId) netNeed[pt.networkId] = true;
     });
+    // GB-45 п.7: без жёсткого скрытия firedog
     const nets = netsSrc.filter(function (n) {
-      return n && n.active !== false && netNeed[n.id] && n.id !== "net_firedog" && n.id !== "net_bowwow";
+      return n && n.active !== false && netNeed[n.id] && n.id !== "net_bowwow";
     });
     let role = "partner";
     let name = "";
@@ -21205,25 +21276,17 @@ function partnerManualAccessGetMe_(json) {
 
 function partnerOwnerAllGetMe_(json) {
   const src = json && typeof json === "object" && json.status !== "error" ? json : {};
-  const renameById = {
-    pt_polotno_1: { name: "polotno_an", address: "Чечота 11" },
-    pt_indix_1: { name: "indixvost", address: "Проспект победителей 73/1" }
-  };
-  const canonMayak = "pt_varka_mayakovskogo_14";
+  // GB-45 п.7: без rename/hide polotno/indix/firedog/mayak
   const byId = {};
   const addPt = function (p) {
     if (!p || !p.id) return;
     if (partnerPointInactive_(p)) return; // partner-afk-h1
     if (partnerIsExcludedPoint_(p.id, p.networkId)) return;
-    if (String(p.networkId || "") === "net_firedog" || p.id === "pt_firedog_1") return;
-    const low = (String(p.name || "") + " " + String(p.address || "")).toLowerCase();
-    if (/маяковск/.test(low) && String(p.id) !== canonMayak) return;
-    const fix = renameById[p.id];
     byId[p.id] = {
       id: p.id,
       networkId: p.networkId || "",
-      name: (fix && fix.name) || p.name || p.label || p.id,
-      address: (fix && fix.address) || p.address || ""
+      name: p.name || p.label || p.id,
+      address: p.address || ""
     };
   };
   (Array.isArray(src.points) ? src.points : []).forEach(addPt);
@@ -21246,12 +21309,12 @@ function partnerOwnerAllGetMe_(json) {
   });
   let nets = Array.isArray(src.networks)
     ? src.networks.filter(function (n) {
-        return n && netNeed[n.id] && n.id !== "net_firedog" && !partnerIsExcludedNet_(n.id);
+        return n && netNeed[n.id] && !partnerIsExcludedNet_(n.id);
       })
     : [];
   if (!nets.length) {
     Object.keys(netNeed).forEach(function (nid) {
-      if (nid === "net_firedog" || partnerIsExcludedNet_(nid)) return;
+      if (partnerIsExcludedNet_(nid)) return;
       nets.push({
         id: nid,
         name:
@@ -21311,24 +21374,16 @@ function partnerCanonOwnerGetMe_(json, params) {
     : (tid === PARTNER_ARSENIY_TID || username === PARTNER_ARSENIY_USER
         ? "Арсений"
         : (username || "Владелец"));
-  const renameById = {
-    pt_polotno_1: { name: "polotno_an", address: "Чечота 11" },
-    pt_indix_1: { name: "indixvost", address: "Проспект победителей 73/1" }
-  };
-  const canonMayak = "pt_varka_mayakovskogo_14";
+  // GB-45 п.7: без rename/hide polotno/indix/firedog/mayak
   const byId = {};
   const addPt = function (p) {
     if (!p || !p.id) return;
     if (partnerPointInactive_(p)) return; // partner-afk-h1: владелец в выборе точек не видит АФК
-    if (String(p.networkId || "") === "net_firedog" || p.id === "pt_firedog_1") return;
-    const low = (String(p.name || "") + " " + String(p.address || "")).toLowerCase();
-    if (/маяковск/.test(low) && String(p.id) !== canonMayak) return;
-    const fix = renameById[p.id];
     byId[p.id] = {
       id: p.id,
       networkId: p.networkId || "",
-      name: (fix && fix.name) || p.name || p.label || p.id,
-      address: (fix && fix.address) || p.address || ""
+      name: p.name || p.label || p.id,
+      address: p.address || ""
     };
   };
   (Array.isArray(src.points) ? src.points : []).forEach(addPt);
@@ -21351,12 +21406,11 @@ function partnerCanonOwnerGetMe_(json, params) {
   });
   let nets = Array.isArray(src.networks)
     ? src.networks.filter(function (n) {
-        return n && netNeed[n.id] && n.id !== "net_firedog";
+        return n && netNeed[n.id];
       })
     : [];
   if (!nets.length) {
     Object.keys(netNeed).forEach(function (nid) {
-      if (nid === "net_firedog") return;
       nets.push({
         id: nid,
         name:
@@ -21531,7 +21585,16 @@ async function patchSaveWithD1_(params, proxied, env) {
 function partnerGuardOrRewrite_(a, params, json) {
   let out = json && typeof json === "object" ? json : json;
   if (out && Array.isArray(out.access) && (a === "partnerListAdmin" || a === "partnerGetMe" || a === "partnerSaveAccess")) {
-    out = Object.assign({}, out, { access: partnerStripOwnerAccess_(out.access) });
+    // GB-45 / Партнёрка-2 п.2: в listAdmin оставляем revoked для АФК-контактов
+    if (a === "partnerListAdmin") {
+      out = Object.assign({}, out, {
+        access: (out.access || []).filter(function (row) {
+          return row && !partnerIsOwnerIdentity_(row);
+        })
+      });
+    } else {
+      out = Object.assign({}, out, { access: partnerStripOwnerAccess_(out.access) });
+    }
   }
   if (isPartnerCanonOwner_(params)) {
     if (a === "partnerGetMe") {
@@ -37938,18 +38001,11 @@ async function ensurePartnerAdminSnap_(env, ctx) {
   return partnerOverlayBroadcastConsent_(env, admin);
 }
 
-/** Varka Маяковского 14 — upsert + чистка дублей (PARTNER_PROD_V16). */
+/** Varka Маяковского 14 — upsert только если точки нет; без подмен имён (GB-45 п.7). */
 async function partnerEnsureMayakovskyPoint_(env, admin) {
   if (!admin || typeof admin !== "object") return admin;
   let points = Array.isArray(admin.points) ? admin.points.slice() : [];
   const id = "pt_varka_mayakovskogo_14";
-  const row = {
-    id: id,
-    networkId: "net_varka",
-    name: "Varka Маяковского 14",
-    address: "Маяковского 14",
-    active: true
-  };
   let hit = -1;
   for (let i = 0; i < points.length; i++) {
     if (String(points[i].id) === id) {
@@ -37957,57 +38013,18 @@ async function partnerEnsureMayakovskyPoint_(env, admin) {
       break;
     }
   }
-  if (hit >= 0) {
-    const prev = points[hit] || {};
-    if (prev.active === false || partnerPointIsAfk_(prev)) {
-      // partner-afk-h1: keep soft-deleted / АФК; still scrub other dups below
-    } else {
-      points[hit] = Object.assign({}, prev, {
-        networkId: row.networkId,
-        name: row.name,
-        address: row.address,
-        active: true
-      });
-    }
-  } else {
-    points.push(row);
+  // GB-45 п.7: не перезаписывать name/address из D1; не soft-delete firedog/дублей
+  if (hit < 0) {
+    points.push({
+      id: id,
+      networkId: "net_varka",
+      name: "Varka Маяковского 14",
+      address: "Маяковского 14",
+      active: true
+    });
   }
-  // soft-delete other mayakovsky / double-name dups; strip · in Varka titles;
-  // V34: polotno_an / indixvost; hide firedog
-  const nextPts = [];
-  for (let j = 0; j < points.length; j++) {
-    const p = points[j] || {};
-    const pid = String(p.id || "");
-    const name = String(p.name || "");
-    const address = String(p.address || "");
-    const low = (name + " " + address).toLowerCase();
-    const mayaks = low.match(/маяковск/g);
-    if (pid === "pt_firedog_1" || String(p.networkId || "") === "net_firedog") {
-      nextPts.push(Object.assign({}, p, { active: false }));
-      continue;
-    }
-    if (mayaks && mayaks.length && pid !== id) {
-      nextPts.push(Object.assign({}, p, { active: false }));
-      continue;
-    }
-    let cleanName = name.replace(/\s*[·.•]\s*/g, " ").replace(/\s+/g, " ").trim();
-    let cleanAddr = address;
-    if (pid === id) {
-      cleanName = "Varka Маяковского 14";
-      cleanAddr = "Маяковского 14";
-    } else if (pid === "pt_polotno_1") {
-      cleanName = "polotno_an";
-      cleanAddr = "Чечота 11";
-    } else if (pid === "pt_indix_1") {
-      cleanName = "indixvost";
-      cleanAddr = "Проспект победителей 73/1";
-    } else if (String(p.networkId || "") === "net_varka" && /^varka\b/i.test(cleanName) && address) {
-      cleanName = ("Varka " + address).replace(/\s+/g, " ").trim();
-    }
-    nextPts.push(Object.assign({}, p, { name: cleanName, address: cleanAddr }));
-  }
-  const next = Object.assign({}, admin, { points: nextPts, _partnerMayakV16: 1, _partnerNamesV34: 1 });
-  if (env && env.DB && (!admin._partnerMayakV16 || !admin._partnerNamesV34)) {
+  const next = Object.assign({}, admin, { points: points, _partnerMayakV16: 1 });
+  if (env && env.DB && !admin._partnerMayakV16 && hit < 0) {
     try {
       await putSnap_(env, "partnerListAdmin", Object.assign({}, next, { cachedAt: new Date().toISOString(), _d1TouchedAt: Date.now() }));
     } catch (eW) {}
@@ -38237,13 +38254,146 @@ function partnerDeferredIdWorker_() {
   );
 }
 
+/** GB-45 п.8: реальная строка orders при назначении даты (сегмент ПАРТНЁР). */
+async function partnerUpsertOrdersRowFromPartner_(env, order) {
+  if (!env || !env.DB || !order) return "";
+  const poId = String(order.id || "").trim();
+  const dateIso = String(order.deliverDateIso || "").slice(0, 10);
+  if (!poId || !/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return "";
+  let dayName = "";
+  try {
+    const r = await resolveDay_({ date: dateIso }, env);
+    if (r && r.dayName) dayName = r.dayName;
+  } catch (eDay) {}
+  const name = String(order.locationName || order.userName || "Партнёр").trim() || "Партнёр";
+  const basket = partnerBasketForClients_(order.basket || []);
+  const rowId = "PARTNER:" + poId;
+  const noteBits = [];
+  if (order.note) noteBits.push(String(order.note));
+  noteBits.push("po:" + poId);
+  await upsertOrderRow_(
+    env,
+    {
+      id: rowId,
+      date_iso: dateIso,
+      day_name: dayName,
+      client: name,
+      match_key: partnerPointKey_(name),
+      address: String(order.address || "").trim(),
+      note: noteBits.join(" · "),
+      phone: "",
+      basket_json: JSON.stringify(basket),
+      segment: "ПАРТНЁР",
+      source: "partner",
+      status: "active",
+      updated_at: new Date().toISOString(),
+      meta_json: JSON.stringify({
+        partnerOrderId: poId,
+        locationId: order.locationId || "",
+        networkId: order.networkId || ""
+      })
+    },
+    { touch: true }
+  );
+  try {
+    if (dayName) await invalidateDays_(env, [dayName]);
+  } catch (eInv) {}
+  try {
+    await delSnap_(env, "viewDate:" + dateIso);
+  } catch (eVd) {}
+  try {
+    await patchMonthOverviewCountFromD1_(env, dateIso);
+  } catch (eMo) {}
+  return rowId;
+}
+
+/** GB-45 п.8: delivered/cancelled → orders + listDeferred + partnerOrders. */
+async function partnerSyncOrdersRowStatus_(env, partnerOrderId, st) {
+  if (!env || !env.DB || !partnerOrderId) return;
+  const poId = String(partnerOrderId).trim();
+  const now = new Date().toISOString();
+  const closed = st === "delivered" || st === "cancelled" || st === "canceled";
+  if (!closed) return;
+  try {
+    await env.DB.prepare(
+      "UPDATE orders SET status = 'deleted', updated_at = ? WHERE id = ? AND status = 'active'"
+    )
+      .bind(now, "PARTNER:" + poId)
+      .run();
+  } catch (eId) {}
+  try {
+    const q = await env.DB.prepare(
+      "SELECT id, meta_json FROM orders WHERE status = 'active' AND source = 'partner' LIMIT 300"
+    ).all();
+    const rows = (q && q.results) || [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      if (!row) continue;
+      let meta = {};
+      try {
+        meta = JSON.parse(row.meta_json || "{}") || {};
+      } catch (eM) {
+        meta = {};
+      }
+      if (String(meta.partnerOrderId || "") !== poId) continue;
+      try {
+        await env.DB.prepare(
+          "UPDATE orders SET status = 'deleted', updated_at = ? WHERE id = ? AND status = 'active'"
+        )
+          .bind(now, row.id)
+          .run();
+      } catch (eUp) {}
+    }
+  } catch (eScan) {}
+}
+
+async function partnerPatchListDeferredStatus_(env, opts) {
+  opts = opts || {};
+  const oid = String(opts.partnerOrderId || "").trim();
+  const deferredId = String(opts.deferredId || "").trim();
+  const st = String(opts.orderStatus || "").trim().toLowerCase();
+  if ((!oid && !deferredId) || !st) return;
+  try {
+    let list = (await getSnapRaw_(env, "listDeferred")) || { status: "success", items: [] };
+    let items = Array.isArray(list.items) ? list.items.slice() : [];
+    let touched = false;
+    const close = st === "delivered" || st === "cancelled" || st === "canceled";
+    items = items.map(function (it) {
+      if (!it) return it;
+      const pl = it.payload || {};
+      const isPartner =
+        String(it.mode || pl.mode || "").toLowerCase() === "partner" ||
+        String(pl.orderType || "") === "partner";
+      if (!isPartner) return it;
+      if (deferredId && String(it.id) !== deferredId && String(pl.partnerOrderId || "") !== oid) return it;
+      if (!deferredId && oid && String(pl.partnerOrderId || "") !== oid) return it;
+      touched = true;
+      return Object.assign({}, it, {
+        status: close ? "done" : String(it.status || "open"),
+        payload: Object.assign({}, pl, { orderStatus: st }),
+        updatedAt: new Date().toISOString()
+      });
+    });
+    if (touched) {
+      list.items = items;
+      list.openCount = items.filter(function (it) {
+        return String((it && it.status) || "open").toLowerCase() === "open";
+      }).length;
+      list.fromD1 = true;
+      await putSnap_(env, "listDeferred", list);
+    }
+  } catch (eDef) {}
+}
+
 /** Задача «Партнёры → Заказы» в D1 сразу — UI Бойни читает listDeferred, не partnerOrders. */
 async function partnerEnqueueDeferredD1Worker_(order, env) {
   if (!order || !env || !env.DB) return "";
   const id = partnerDeferredIdWorker_();
+  // GB-45 п.8: title = точка, не голый userName
   const title =
     "Партнёр · " +
     (order.locationName || order.locationId || "") +
+    (order.address ? " · " + order.address : "") +
     (order.userName || order.username ? " · " + (order.userName || order.username) : "");
   const payload = {
     mode: "partner",
@@ -38251,6 +38401,7 @@ async function partnerEnqueueDeferredD1Worker_(order, env) {
     partnerOrderId: order.id,
     locationId: order.locationId,
     locationName: order.locationName,
+    address: order.address || "",
     networkId: order.networkId,
     basket: order.basket || [],
     note: order.note || "",
@@ -38872,11 +39023,14 @@ async function mutatePartnerD1_(action, params, env) {
     }
     let consentPoint = { id: locationId, networkId: networkId };
     let foundSubmitPoint = null;
+    let locationAddress = "";
     for (let p = 0; p < (admin.points || []).length; p++) {
       if (String(admin.points[p].id) === locationId) {
         consentPoint = admin.points[p];
         foundSubmitPoint = admin.points[p];
-        if (!locationName) locationName = admin.points[p].name || "";
+        // GB-45 п.8: реальные name/address точки из partnerListAdmin.points
+        locationName = admin.points[p].name || locationName || "";
+        locationAddress = String(admin.points[p].address || "").trim();
         if (!networkId) networkId = admin.points[p].networkId || "";
         break;
       }
@@ -38929,6 +39083,7 @@ async function mutatePartnerD1_(action, params, env) {
       dateIso: new Date().toISOString().slice(0, 10),
       locationId: locationId,
       locationName: locationName,
+      address: locationAddress,
       networkId: networkId,
       telegramId: tid,
       userName: String((params && params.userName) || "").trim(),
@@ -39045,35 +39200,18 @@ async function mutatePartnerD1_(action, params, env) {
     pack.orders[hit] = Object.assign({}, pack.orders[hit], { status: st, statusAt: new Date().toISOString() });
     pack._d1TouchedAt = Date.now();
     await putSnap_(env, "partnerOrders", pack);
+    // GB-45 п.5: in_transit тоже синхронно в listDeferred; п.8 — sync orders
+    try {
+      await partnerPatchListDeferredStatus_(env, {
+        partnerOrderId: oid,
+        deferredId: deferredId,
+        orderStatus: st
+      });
+    } catch (eDefDone) {}
     if (st === "delivered" || st === "cancelled") {
       try {
-        let list = (await getSnapRaw_(env, "listDeferred")) || { status: "success", items: [] };
-        let items = Array.isArray(list.items) ? list.items.slice() : [];
-        let touched = false;
-        items = items.map(function (it) {
-          if (!it) return it;
-          const pl = it.payload || {};
-          const isPartner =
-            String(it.mode || pl.mode || "").toLowerCase() === "partner" ||
-            String(pl.orderType || "") === "partner";
-          if (!isPartner) return it;
-          if (String(it.id) !== deferredId && String(pl.partnerOrderId || "") !== oid) return it;
-          touched = true;
-          return Object.assign({}, it, {
-            status: "done",
-            payload: Object.assign({}, pl, { orderStatus: st }),
-            updatedAt: new Date().toISOString()
-          });
-        });
-        if (touched) {
-          list.items = items;
-          list.openCount = items.filter(function (it) {
-            return String((it && it.status) || "open").toLowerCase() === "open";
-          }).length;
-          list.fromD1 = true;
-          await putSnap_(env, "listDeferred", list);
-        }
-      } catch (eDefDone) {}
+        await partnerSyncOrdersRowStatus_(env, oid, st);
+      } catch (eOrdSt) {}
     }
     return { status: "success", id: oid, orderStatus: st, order: pack.orders[hit], d1Verified: true, pendingSheets: false, fromGas: false };
   }
@@ -39142,6 +39280,22 @@ async function mutatePartnerD1_(action, params, env) {
     const parts = dateIso.split("-");
     const dateLabel = parts.length === 3 ? parts[2] + "." + parts[1] : dateIso;
     const timeLabel = "с " + timeFrom + " до " + timeTo;
+    // GB-45 п.8: подтянуть address/locationName точки, если пусто
+    let slotAddr = String(pack.orders[hit].address || "").trim();
+    let slotLocName = String(pack.orders[hit].locationName || "").trim();
+    const slotLocId = String(pack.orders[hit].locationId || "").trim();
+    if (slotLocId && (!slotAddr || !slotLocName)) {
+      try {
+        const adm = await getSnapRaw_(env, "partnerListAdmin");
+        for (let pi = 0; pi < ((adm && adm.points) || []).length; pi++) {
+          const pt = adm.points[pi];
+          if (!pt || String(pt.id) !== slotLocId) continue;
+          if (!slotLocName) slotLocName = String(pt.name || "").trim();
+          if (!slotAddr) slotAddr = String(pt.address || "").trim();
+          break;
+        }
+      } catch (ePt) {}
+    }
     const updated = Object.assign({}, pack.orders[hit], {
       deliverDateIso: dateIso,
       deliverDateLabel: dateLabel,
@@ -39149,11 +39303,20 @@ async function mutatePartnerD1_(action, params, env) {
       deliverTimeTo: timeTo,
       deliverTimeLabel: timeLabel,
       needsSlot: false,
-      slotAt: new Date().toISOString()
+      slotAt: new Date().toISOString(),
+      address: slotAddr,
+      locationName: slotLocName || pack.orders[hit].locationName || ""
     });
     pack.orders[hit] = updated;
     pack._d1TouchedAt = Date.now();
     await putSnap_(env, "partnerOrders", pack);
+    // GB-45 п.8: реальная строка в orders для цеха/сборки/курьера
+    let ordersRowId = "";
+    try {
+      ordersRowId = await partnerUpsertOrdersRowFromPartner_(env, updated);
+    } catch (eMat) {
+      ordersRowId = "";
+    }
     // Дата есть: карточка остаётся в «Партнёры → Заказы» (будущая дата), но не в задачах «назначить дату».
     try {
       let list = (await getSnapRaw_(env, "listDeferred")) || { status: "success", items: [] };
@@ -39183,7 +39346,9 @@ async function mutatePartnerD1_(action, params, env) {
             deliverTimeTo: timeTo,
             deliverTimeLabel: timeLabel,
             needsSlot: false,
-            orderStatus: pl.orderStatus || "scheduled"
+            orderStatus: pl.orderStatus || "scheduled",
+            address: slotAddr || pl.address || "",
+            locationName: slotLocName || pl.locationName || ""
           })
         });
         touched = true;
@@ -39201,6 +39366,7 @@ async function mutatePartnerD1_(action, params, env) {
       status: "success",
       id: id,
       order: updated,
+      ordersRowId: ordersRowId || "",
       deliverDateIso: dateIso,
       deliverDateLabel: dateLabel,
       deliverTimeLabel: timeLabel,
