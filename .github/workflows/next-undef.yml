@@ -89,6 +89,8 @@ jobs:
         run: node --test boinya-c/next/partner-remove.test.mjs
       - name: partner AFK tab and inactive points
         run: node --test boinya-c/next/partner-afk.test.mjs
+      - name: GB-45 partners rights / order contract / AFK revoked
+        run: node --test boinya-c/next/gb45-partners.test.mjs
       - name: t602u pack (ceh/courier/moves/req/tg)
         run: node --test boinya-c/next/t602u-pack.test.mjs
       - name: calendar day clean matches stats

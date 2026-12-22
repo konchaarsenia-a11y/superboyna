@@ -18,14 +18,8 @@
   }
 
   function partnerPointHidden_(p) {
+    // GB-45 п.7: без жёсткого скрытия firedog / дублей Маяковского — правки D1 не откатываем
     if (!p) return true;
-    var id = String(p.id || "");
-    var nid = String(p.networkId || "");
-    var low = (String(p.name || "") + " " + String(p.address || "")).toLowerCase();
-    if (id === "pt_firedog_1" || nid === "net_firedog" || /firedog/.test(low)) return true;
-    if (/маяковск/.test(low) || id === "pt_f7640014" || id === "pt_mtu4v0dsdy3o") {
-      if (id !== "pt_varka_mayakovskogo_14") return true;
-    }
     return false;
   }
 
@@ -130,14 +124,9 @@
   }
 
   function partnerPointFace_(p) {
+    // GB-45 п.7: имя/адрес из D1, без подмены polotno/indix/mayak
     p = p || {};
-    var nm = p.name || p.id;
-    var addr = p.address || "";
-    var id = String(p.id);
-    if (id === "pt_polotno_1") { nm = "polotno_an"; addr = "Чечота 11"; }
-    if (id === "pt_indix_1") { nm = "indixvost"; addr = "Проспект победителей 73/1"; }
-    if (id === "pt_varka_mayakovskogo_14") { nm = "Varka Маяковского 14"; addr = "Маяковского 14"; }
-    return { name: nm, address: addr };
+    return { name: p.name || p.id, address: p.address || "" };
   }
 
   function partnerAccessOpen_(a) {

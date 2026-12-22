@@ -92,12 +92,13 @@ test("заявки, точки и доступы партнёров", () => {
   assert.equal(partners.partnerAccessOpen_({ status: "active", role: "owner", name: "А" }), false);
   assert.equal(partners.partnerAccessOpen_({ status: "active", role: "partner", name: "Владелец Good Boy" }), false);
   assert.equal(partners.partnerAccessOpen_({ status: "active", role: "partner", name: "Оля" }), true);
-  assert.equal(partners.partnerPointHidden_({ id: "pt_firedog_1", name: "X" }), true);
-  assert.equal(partners.partnerPointHidden_({ id: "pt_f7640014", name: "Маяковского 3" }), true);
+  // GB-45 п.7: без жёсткого скрытия / подмены имён
+  assert.equal(partners.partnerPointHidden_({ id: "pt_firedog_1", name: "X" }), false);
+  assert.equal(partners.partnerPointHidden_({ id: "pt_f7640014", name: "Маяковского 3" }), false);
   assert.equal(partners.partnerPointHidden_({ id: "pt_varka_mayakovskogo_14", name: "Маяковского 14" }), false);
   const face = partners.partnerPointFace_({ id: "pt_polotno_1", name: "старое", address: "старый" });
-  assert.equal(face.name, "polotno_an");
-  assert.equal(face.address, "Чечота 11");
+  assert.equal(face.name, "старое");
+  assert.equal(face.address, "старый");
   const orders = partners.partnerHubOrders_([
     { id: "1", status: "open", mode: "partner", payload: { needsSlot: true, partnerOrderId: "po", locationId: "a", partnerTelegramId: "9", basket: [{ id: "x", qty: 1 }], note: "n" } },
     { id: "2", status: "open", mode: "partner", payload: { needsSlot: true, partnerOrderId: "po", locationId: "a", partnerTelegramId: "9", basket: [{ id: "x", qty: 1 }], note: "n" } },
@@ -218,7 +219,8 @@ test("в интерфейсе партнёров нет сида сетей", ()
   assert.equal(partnersUi.includes("partnerHubSeedDefaults_"), false);
   assert.equal(partnersUi.includes("partnerSeedDefaults"), false);
   assert.equal(partnersUi.includes("Демо"), false);
-  assert.match(partnersUi, /Пусто — «\+ Сеть»/);
+  // GB-45 п.9: вкладка сетей удалена; слот даты остаётся
+  assert.doesNotMatch(partnersUi, /function paintNets\(/);
   assert.match(partnersUi, /deliverTimeFrom: "19:00"/);
   assert.match(partnersUi, /deliverTimeTo: "22:00"/);
 });
