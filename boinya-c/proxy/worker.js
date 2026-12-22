@@ -19573,7 +19573,7 @@ async function buildStatsFromD1_(params, env) {
   const parts = statsFormulaPartsD1_(formula);
   formula.wageSplit = true;
   formula.wageNote =
-    "ЗП из нарезки/сборки по дням и 4 BYN × доставки курьеру. В себестоимость входит формула дня; в прибыль второй раз не входит.";
+    "ЗП из нарезки/сборки по дням и 4 BYN на каждую отвезено доставку курьеру. В себестоимость входит формула дня; в прибыль второй раз не входит.";
   shell.formula = formula;
   shell.fact = {
     revenue: parts.revenue,
