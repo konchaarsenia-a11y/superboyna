@@ -20553,7 +20553,12 @@ function partnerAccessRowMatchesUser_(row, params) {
 function partnerCanWriteAccess_(params) {
   const actorTid = String((params && params.telegramId) || "").trim();
   const actorUser = partnerNormUserWorker_(params && params.actorUsername);
-  if (isPartnerCanonOwner_({ telegramId: actorTid, username: actorUser })) return true;
+  // partner-owner-auth: при AUTH_ENFORCE канон-owner только с _authVerified актёра.
+  if (isPartnerCanonOwner_({
+    telegramId: actorTid,
+    username: actorUser,
+    _authVerified: params && params._authVerified
+  })) return true;
   // partner-sec: владелец Бойни — tid из OWNER_TELEGRAM_IDS (кэш env), не хардкод.
   if (actorTid && typeof authOwnerIds_ === "function") {
     const owners = authOwnerIds_({ OWNER_TELEGRAM_IDS: (typeof _ownerTelegramIdsCsv === "string" ? _ownerTelegramIdsCsv : "") });
@@ -20822,9 +20827,36 @@ function partnerUnionPointIds_(rows) {
   return ids;
 }
 
+function partnerFlagOn_(v) {
+  return v === true || v === 1 || v === "1" || v === "true" || v === "yes" || v === "on";
+}
+
+function partnerFlagOff_(v) {
+  return v === false || v === 0 || v === "0" || v === "false" || v === "no" || v === "off";
+}
+
+/** partner-afk-h1: afk:true = неактивная точка, совместимо с active:false. */
+function partnerPointIsAfk_(p) {
+  return !!(p && partnerFlagOn_(p.afk));
+}
+
+function partnerPointInactive_(p) {
+  if (!p) return true;
+  if (partnerPointIsAfk_(p)) return true;
+  return p.active === false || p.active === "false" || p.active === "no" || p.active === 0 || p.active === "0";
+}
+
+function partnerInactivePointIds_(points) {
+  const ids = {};
+  (points || []).forEach(function (p) {
+    if (p && p.id && partnerPointInactive_(p)) ids[String(p.id)] = true;
+  });
+  return ids;
+}
+
 function partnerPickActivePoint_(p) {
   if (!p || !p.id) return null;
-  if (p.active === false) return null;
+  if (partnerPointInactive_(p)) return null; // partner-afk-h1
   if (String(p.networkId || "") === "net_firedog" || p.id === "pt_firedog_1") return null;
   if (String(p.networkId || "") === "net_bowwow") return null;
   const out = {
@@ -20857,15 +20889,28 @@ function partnerBuildGetMeFromAdmin_(admin, params) {
     const allowedPointIds = {};
     const pointsOut = [];
     for (let p = 0; p < pointIds.length; p++) {
-      allowedPointIds[pointIds[p]] = true;
-      pointsOut.push(
-        byId[pointIds[p]] || {
-          id: pointIds[p],
-          networkId: "",
-          name: pointIds[p],
-          address: ""
+      const pid = pointIds[p];
+      if (byId[pid]) {
+        allowedPointIds[pid] = true;
+        pointsOut.push(byId[pid]);
+        continue;
+      }
+      // partner-afk-h1: АФК / inactive не отдаём партнёру даже при живом доступе
+      let known = null;
+      for (let k = 0; k < pointsSrc.length; k++) {
+        if (pointsSrc[k] && String(pointsSrc[k].id) === pid) {
+          known = pointsSrc[k];
+          break;
         }
-      );
+      }
+      if (known && partnerPointInactive_(known)) continue;
+      allowedPointIds[pid] = true;
+      pointsOut.push({
+        id: pid,
+        networkId: "",
+        name: pid,
+        address: ""
+      });
     }
     const netNeed = {};
     pointsOut.forEach(function (pt) {
@@ -21168,7 +21213,7 @@ function partnerOwnerAllGetMe_(json) {
   const byId = {};
   const addPt = function (p) {
     if (!p || !p.id) return;
-    if (p.active === false) return;
+    if (partnerPointInactive_(p)) return; // partner-afk-h1
     if (partnerIsExcludedPoint_(p.id, p.networkId)) return;
     if (String(p.networkId || "") === "net_firedog" || p.id === "pt_firedog_1") return;
     const low = (String(p.name || "") + " " + String(p.address || "")).toLowerCase();
@@ -21182,7 +21227,11 @@ function partnerOwnerAllGetMe_(json) {
     };
   };
   (Array.isArray(src.points) ? src.points : []).forEach(addPt);
-  (PARTNER_LIVE_TEST_QUEUE || []).forEach(addPt);
+  const inactiveOwn = partnerInactivePointIds_(src.points);
+  (PARTNER_LIVE_TEST_QUEUE || []).forEach(function (p) {
+    if (p && inactiveOwn[String(p.id)]) return; // partner-afk-h1: очередь не возвращает АФК
+    addPt(p);
+  });
   const pointsOut = Object.keys(byId).map(function (k) {
     return byId[k];
   });
@@ -21270,7 +21319,7 @@ function partnerCanonOwnerGetMe_(json, params) {
   const byId = {};
   const addPt = function (p) {
     if (!p || !p.id) return;
-    if (p.active === false) return;
+    if (partnerPointInactive_(p)) return; // partner-afk-h1: владелец в выборе точек не видит АФК
     if (String(p.networkId || "") === "net_firedog" || p.id === "pt_firedog_1") return;
     const low = (String(p.name || "") + " " + String(p.address || "")).toLowerCase();
     if (/маяковск/.test(low) && String(p.id) !== canonMayak) return;
@@ -21283,7 +21332,11 @@ function partnerCanonOwnerGetMe_(json, params) {
     };
   };
   (Array.isArray(src.points) ? src.points : []).forEach(addPt);
-  (PARTNER_LIVE_TEST_QUEUE || []).forEach(addPt);
+  const inactiveCanon = partnerInactivePointIds_(src.points);
+  (PARTNER_LIVE_TEST_QUEUE || []).forEach(function (p) {
+    if (p && inactiveCanon[String(p.id)]) return; // partner-afk-h1
+    addPt(p);
+  });
   const pointsOut = Object.keys(byId).map(function (k) {
     return byId[k];
   });
@@ -35195,7 +35248,7 @@ function partnerBroadcastChoiceNorm_(raw) {
 function partnerVarkaBroadcastRecipients_(accessRows, points) {
   const pointById = {};
   (points || []).forEach(function (p) {
-    if (!p || !p.id || p.active === false) return;
+    if (!p || !p.id || partnerPointInactive_(p)) return; // partner-afk-h1
     pointById[String(p.id)] = p;
   });
   const byTid = {};
@@ -37906,8 +37959,8 @@ async function partnerEnsureMayakovskyPoint_(env, admin) {
   }
   if (hit >= 0) {
     const prev = points[hit] || {};
-    if (prev.active === false) {
-      // keep soft-deleted; still scrub other dups below
+    if (prev.active === false || partnerPointIsAfk_(prev)) {
+      // partner-afk-h1: keep soft-deleted / АФК; still scrub other dups below
     } else {
       points[hit] = Object.assign({}, prev, {
         networkId: row.networkId,
@@ -38393,7 +38446,6 @@ async function mutatePartnerD1_(action, params, env) {
     if (!name || !networkId) return { status: "error", message: "need_name_network" };
     const id = String((params && params.id) || "").trim() || partnerUid_("pt");
     const address = String((params && params.address) || "").trim();
-    const active = !(params && (params.active === false || params.active === "no" || params.active === 0 || params.active === "0"));
     let hit = -1;
     for (let i = 0; i < admin.points.length; i++) {
       if (String(admin.points[i].id) === id) {
@@ -38402,6 +38454,23 @@ async function mutatePartnerD1_(action, params, env) {
       }
     }
     const prevPoint = hit >= 0 ? admin.points[hit] : null;
+    // partner-afk-h1: afk/active не затираем, если параметр не передан
+    let afk = prevPoint ? partnerPointIsAfk_(prevPoint) : false;
+    if (params && params.afk != null && String(params.afk) !== "") {
+      afk = partnerFlagOn_(params.afk);
+    }
+    let active;
+    if (params && params.active != null && String(params.active) !== "") {
+      active = !partnerFlagOff_(params.active);
+    } else if (prevPoint) {
+      active = prevPoint.active !== false;
+    } else {
+      active = true;
+    }
+    if (afk) active = false;
+    if (!afk && params && partnerFlagOff_(params.afk) && (params.active == null || String(params.active) === "")) {
+      active = true;
+    }
     let consent = prevPoint ? String(prevPoint.paidConsent || "") : "";
     if (partnerPointIsVarka_({ id: id, networkId: networkId })) {
       const asked = partnerNormalizeConsent_(params && params.paidConsent);
@@ -38409,12 +38478,12 @@ async function mutatePartnerD1_(action, params, env) {
     } else {
       consent = "";
     }
-    const row = { id: id, networkId: networkId, name: name, address: address, active: active };
+    const row = { id: id, networkId: networkId, name: name, address: address, active: active, afk: !!afk };
     if (consent) row.paidConsent = consent;
     if (hit >= 0) admin.points[hit] = Object.assign({}, admin.points[hit], row);
     else admin.points.push(row);
     await putSnap_(env, "partnerListAdmin", Object.assign({}, admin, { cachedAt: new Date().toISOString(), _d1TouchedAt: Date.now() }));
-    return { status: "success", id: id, name: name, networkId: networkId, active: active, d1Verified: true };
+    return { status: "success", id: id, name: name, networkId: networkId, active: active, afk: !!afk, d1Verified: true };
   }
 
   if (/^partnerDeletePoint$/i.test(a)) {
@@ -38663,14 +38732,20 @@ async function mutatePartnerD1_(action, params, env) {
     if (!tid && !username) return { status: "error", message: "need_user" };
     const locationId = String((params && params.locationId) || "").trim();
     if (!locationId) return { status: "error", message: "need_location" };
-    if (isPartnerLiveTestUser_({ username: username, telegramId: tid })) {
+    // partner-owner-auth: урезанный объект без _authVerified ломал канон-owner при AUTH_ENFORCE
+    const actorAuth = {
+      username: username,
+      telegramId: tid,
+      _authVerified: params && params._authVerified
+    };
+    if (isPartnerLiveTestUser_(actorAuth)) {
       const cur = partnerLiveTestCurrentWorker_();
       if (cur && locationId !== cur.id) return { status: "error", message: "forbidden_point" };
     }
-    if (isPartnerManualAccessUser_({ username: username, telegramId: tid })) {
+    if (isPartnerManualAccessUser_(actorAuth)) {
       if (!partnerManualAllowedPointId_(locationId)) return { status: "error", message: "forbidden_point" };
     }
-    if (isPartnerOwnerAllUser_({ username: username, telegramId: tid })) {
+    if (isPartnerOwnerAllUser_(actorAuth)) {
       if (partnerIsExcludedPoint_(locationId, String((params && params.networkId) || "").trim())) {
         return { status: "error", message: "forbidden_point" };
       }
@@ -38714,7 +38789,7 @@ async function mutatePartnerD1_(action, params, env) {
       }
     }
     // owner without access row: allow if admin snap empty access check fails — GAS will validate
-    if (!allowed && isPartnerLiveTestUser_({ username: username, telegramId: tid })) {
+    if (!allowed && isPartnerLiveTestUser_(actorAuth)) {
       const curLt = partnerLiveTestCurrentWorker_();
       if (curLt && locationId === curLt.id) {
         allowed = true;
@@ -38722,7 +38797,7 @@ async function mutatePartnerD1_(action, params, env) {
         if (!locationName) locationName = curLt.name || curLt.label || "";
       }
     }
-    if (!allowed && isPartnerManualAccessUser_({ username: username, telegramId: tid })) {
+    if (!allowed && isPartnerManualAccessUser_(actorAuth)) {
       if (partnerManualAllowedPointId_(locationId)) {
         allowed = true;
         if (!networkId) networkId = "net_varka";
@@ -38734,16 +38809,17 @@ async function mutatePartnerD1_(action, params, env) {
         }
       }
     }
-    if (!allowed && isPartnerCanonOwner_({ username: username, telegramId: tid })) {
+    if (!allowed && isPartnerCanonOwner_(actorAuth)) {
+      const inactiveSubmit = partnerInactivePointIds_(admin.points);
       for (let pc = 0; pc < (admin.points || []).length; pc++) {
-        if (String(admin.points[pc].id) === locationId && admin.points[pc].active !== false) {
+        if (String(admin.points[pc].id) === locationId && !partnerPointInactive_(admin.points[pc])) {
           allowed = true;
           if (!networkId) networkId = admin.points[pc].networkId || "";
           if (!locationName) locationName = admin.points[pc].name || "";
           break;
         }
       }
-      if (!allowed) {
+      if (!allowed && !inactiveSubmit[locationId]) {
         for (let qc = 0; qc < (PARTNER_LIVE_TEST_QUEUE || []).length; qc++) {
           if (PARTNER_LIVE_TEST_QUEUE[qc].id === locationId) {
             allowed = true;
@@ -38756,11 +38832,14 @@ async function mutatePartnerD1_(action, params, env) {
         }
       }
     }
-    if (!allowed && isPartnerOwnerAllUser_({ username: username, telegramId: tid })) {
+    if (!allowed && isPartnerOwnerAllUser_(actorAuth)) {
       for (let p0 = 0; p0 < (admin.points || []).length; p0++) {
         if (String(admin.points[p0].id) === locationId) {
           if (partnerIsExcludedPoint_(locationId, admin.points[p0].networkId)) {
             return { status: "error", message: "forbidden_point" };
+          }
+          if (partnerPointInactive_(admin.points[p0])) {
+            return { status: "error", message: "point_inactive" };
           }
           allowed = true;
           if (!networkId) networkId = admin.points[p0].networkId || "";
@@ -38792,17 +38871,23 @@ async function mutatePartnerD1_(action, params, env) {
       return { status: "error", message: "forbidden_point_or_owner_gas" };
     }
     let consentPoint = { id: locationId, networkId: networkId };
+    let foundSubmitPoint = null;
     for (let p = 0; p < (admin.points || []).length; p++) {
       if (String(admin.points[p].id) === locationId) {
         consentPoint = admin.points[p];
+        foundSubmitPoint = admin.points[p];
         if (!locationName) locationName = admin.points[p].name || "";
         if (!networkId) networkId = admin.points[p].networkId || "";
         break;
       }
     }
+    // partner-afk-h1: АФК / inactive точка не принимает заказ
+    if (foundSubmitPoint && partnerPointInactive_(foundSubmitPoint)) {
+      return { status: "error", message: "point_inactive" };
+    }
     const consentBlock = partnerConsentRejectForPoint_(consentPoint);
     if (consentBlock) return consentBlock;
-    if (isPartnerOwnerAllUser_({ username: username, telegramId: tid }) &&
+    if (isPartnerOwnerAllUser_(actorAuth) &&
         partnerIsExcludedPoint_(locationId, networkId)) {
       return { status: "error", message: "forbidden_point" };
     }

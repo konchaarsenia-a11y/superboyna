@@ -620,7 +620,7 @@
     // nick-suggest-card-h4: profiles (розница как main) → партнёры → ПП/БП поверх дублей
     (profiles || []).forEach(put);
     (extra.partners || []).forEach(function (p) {
-      if (!p || p.active === false) return;
+      if (!p || p.active === false || p.afk === true) return; // partner-afk-h1
       // nick-suggest-card-h4: только имя точки, не p_xxxxxxxx
       var name = String(p.name || p.nick || p.label || "").trim();
       if (!name || isPartnerServiceId_(name)) return;

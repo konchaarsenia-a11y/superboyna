@@ -30,12 +30,39 @@
   }
 
   /* partner-remove-h1: soft-gone точка не в списке и не в выборе новых заказов */
+  function partnerPointIsAfk_(p) {
+    if (!p) return false;
+    var v = p.afk;
+    return v === true || v === 1 || v === "1" || v === "true" || v === "yes";
+  }
+
   function partnerPointSoftGone_(p) {
-    return !!(p && p.active === false);
+    return !!(p && (p.active === false || partnerPointIsAfk_(p)));
   }
 
   function partnerPointListVisible_(p) {
     return !!(p && !partnerPointHidden_(p) && !partnerPointSoftGone_(p));
+  }
+
+  /* partner-afk-h1: вкладка АФК — точки с afk:true (и inactive после перевода в АФК) */
+  function partnerPointAfkVisible_(p) {
+    return !!(p && !partnerPointHidden_(p) && partnerPointIsAfk_(p));
+  }
+
+  function partnerAfkConfirmText_(name, openAccessN) {
+    var text = "Перенести точку «" + String(name || "") + "» в АФК? Она пропадёт из общего списка и не сможет принимать заказы.";
+    var n = Number(openAccessN) || 0;
+    if (n > 0) {
+      text += " Сейчас открыт доступ (" + n + "). Отозвать доступ, чтобы точка не осталась с открытым входом?";
+    }
+    return text;
+  }
+
+  function partnerConsentRu_(c) {
+    var s = String(c || "pending").toLowerCase();
+    if (s === "accepted") return "согласны на платные";
+    if (s === "declined") return "отказались от платных";
+    return "согласие не ответили";
   }
 
   function partnerPointKeyLoose_(raw) {
@@ -215,8 +242,12 @@
     partnerSuggestStatusRu_: partnerSuggestStatusRu_,
     partnerHubAccessGone_: partnerHubAccessGone_,
     partnerPointHidden_: partnerPointHidden_,
+    partnerPointIsAfk_: partnerPointIsAfk_,
     partnerPointSoftGone_: partnerPointSoftGone_,
     partnerPointListVisible_: partnerPointListVisible_,
+    partnerPointAfkVisible_: partnerPointAfkVisible_,
+    partnerAfkConfirmText_: partnerAfkConfirmText_,
+    partnerConsentRu_: partnerConsentRu_,
     partnerPointMatchesRef_: partnerPointMatchesRef_,
     partnerPointFutureActives_: partnerPointFutureActives_,
     partnerRemoveConfirmText_: partnerRemoveConfirmText_,
