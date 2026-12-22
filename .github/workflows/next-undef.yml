@@ -102,3 +102,5 @@ jobs:
         run: node --test boinya-c/next/gb43-courier-geo.test.mjs
       - name: GB-42 templates canon / rights / b64
         run: node --test boinya-c/next/gb42-templates.test.mjs
+      - name: GB-44 price / sebes canon
+        run: node --test boinya-c/next/gb44-price-sebes.test.mjs

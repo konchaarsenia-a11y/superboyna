@@ -15,7 +15,8 @@ export const PRICE_SKU_CATALOG_ = [
   { id: "PECHEN", name: "ПЕЧЕНЬ", piece: 0, aliases: [] },
   { id: "RUBEC_S", name: "РУБЕЦ С", piece: 0, aliases: ["СВЕТЛЫЙ РУБЕЦ"] },
   { id: "INDEJKA", name: "ИНДЕЙКА", piece: 0, aliases: ["ИНДЕЙКА"] },
-  { id: "MYAS_LOMT", name: "МЯСНЫЕ ЛОМТИКИ", piece: 0, aliases: ["МЯСНЫЕ ЛОМТИКИ (КОРЕКТ СТОИМОСТЬ)"] },
+  /* GB-44: канон ГОВЯДИНА; алиас МЯСНЫЕ ЛОМТИКИ для старых заказов. */
+  { id: "MYAS_LOMT", name: "ГОВЯДИНА", piece: 0, aliases: ["МЯСНЫЕ ЛОМТИКИ", "МЯСНЫЕ ЛОМТИКИ (КОРЕКТ СТОИМОСТЬ)"] },
   { id: "PEREPELKI", name: "ПЕРЕПЁЛКИ", piece: 1, aliases: ["ПЕРЕПЕЛКИ", "ПЕРЕПЁЛКИ ШТ.", "ПЕРЕПЕЛКИ ШТ.", "ПЕРЕПЁЛКИ шт."] },
   { id: "BARAN_LEGKOE", name: "БАРАНЬЕ ЛЁГКОЕ", piece: 0, aliases: ["БАРАНЬЕ ЛЕГКОЕ"] },
   { id: "BARAN_PECHEN", name: "БАРАНЬЯ ПЕЧЕНЬ", piece: 0, aliases: [] },
@@ -604,9 +605,31 @@ export function costsMapFromVersionsV2_(versions, asOf) {
   return costs;
 }
 
+function minskIsoTodayV2_() {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Minsk",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).formatToParts(new Date());
+    let y = "",
+      mo = "",
+      da = "";
+    parts.forEach(function (p) {
+      if (p.type === "year") y = p.value;
+      if (p.type === "month") mo = p.value;
+      if (p.type === "day") da = p.value;
+    });
+    if (y && mo && da) return y + "-" + mo + "-" + da;
+  } catch (e) {}
+  return new Date().toISOString().slice(0, 10);
+}
+
 export async function rebuildPriceCostsPpV2_(env, putSnap, loadVersions, loadBatches) {
   const versions = await loadVersions(env);
-  let costs = costsMapFromVersionsV2_(versions, "9999-12-31");
+  /* GB-44 п.12: живой priceCostsPp — версии на сегодня Минск, не 9999-12-31. */
+  let costs = costsMapFromVersionsV2_(versions, minskIsoTodayV2_());
   /* chew-pcs-kg: партии только hint; unitPrice = dated cost (кг/шт_в_кг). */
   if (typeof loadBatches === "function") {
     try {

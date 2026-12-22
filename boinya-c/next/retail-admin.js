@@ -67,7 +67,8 @@
       );
       return;
     }
-    sh().dock('<button type="button" class="b-btn b-btn--main" data-act="rp-save">Сохранить</button>');
+    /* GB-44 п.1: Сохранить только владельцу. */
+    sh().dock(isOwner() ? '<button type="button" class="b-btn b-btn--main" data-act="rp-save">Сохранить</button>' : "");
     sh().main(
       '<button type="button" class="nx-link" data-act="more-back">← Ещё</button>' +
       segBar() +
@@ -186,14 +187,15 @@
       res = await api().apiGet(q, { timeoutMs: 20000, cacheTtlMs: opts.force ? 0 : 60000 });
     } catch (e) { res = null; }
     if (!document.getElementById("retailPriceAdminList")) return;
-    loadRawCosts();
+    /* GB-44 п.8: не звать loadRawCosts холостым на вкладке Прайс. */
     box = document.getElementById("retailPriceAdminList");
     st = document.getElementById("retailPriceAdminStatus");
     if (res && res.status === "success" && eng() && eng().applyRetailPriceMapToUi_) {
       eng().applyRetailPriceMapToUi_(res.items || [], res.delivery || null);
     }
     if (!res || res.status !== "success") {
-      if (box) box.innerHTML = '<p class="b-note">Не удалось загрузить. Нужен Deploy Code.gs.</p>';
+      /* GB-44 п.8: без устаревшего текста Deploy Code.gs. */
+      if (box) box.innerHTML = '<p class="b-note">Не удалось загрузить прайс.</p>';
       if (st) st.textContent = "ошибка загрузки";
       return;
     }
@@ -218,7 +220,9 @@
       var title = e && e.prettyProductName ? e.prettyProductName(main) : main;
       var word = frac && e && e.humanFraction ? e.humanFraction(main, frac) : "";
       var label = word ? (title + " · " + word) : title;
-      var fact = factCostBySku_[normSkuKey_(main)];
+      /* GB-44 п.4: factCost по полному ключу parent|frac, fallback на родителя. */
+      var fact = factCostBySku_[normSkuKey_(rawKey)];
+      if (fact == null && frac) fact = factCostBySku_[normSkuKey_(main)];
       var chip = interestChipForPrice_(Number(it.price) || 0, fact);
       return '<div class="nx-line" style="flex-wrap:wrap">' +
         '<div class="b-grow"><b style="word-break:break-word">' + esc(label) + '</b><div class="b-note">' + esc(it.kind || "") + "</div>" +
@@ -234,15 +238,17 @@
       if (!t || !t.getAttribute || !t.getAttribute("data-rp-key")) return;
       var key = t.getAttribute("data-rp-key");
       var main = t.getAttribute("data-rp-main") || retailMainFromKey_(key);
-      var fact = factCostBySku_[normSkuKey_(main)];
+      var fact = factCostBySku_[normSkuKey_(key)];
+      if (fact == null) fact = factCostBySku_[normSkuKey_(main)];
       var host = box.querySelector('[data-rp-interest="' + key.replace(/"/g, "") + '"]');
       if (!host) return;
       host.innerHTML = interestChipForPrice_(Number(t.value) || 0, fact);
     };
     if (st) {
-      st.textContent = items.length + " позиций, доставка <" +
-        ((res.delivery && res.delivery.freeFrom) || freeDefault()) + " → +" +
-        ((res.delivery && res.delivery.fee) || feeDefault());
+      /* GB-44 п.6: fee/freeFrom = 0 показывать как 0, не дефолт 9/80. */
+      var freeShow = res.delivery && res.delivery.freeFrom != null ? res.delivery.freeFrom : freeDefault();
+      var feeShow = res.delivery && res.delivery.fee != null ? res.delivery.fee : feeDefault();
+      st.textContent = items.length + " позиций, доставка <" + freeShow + " → +" + feeShow;
     }
     var positions = await loadExtras();
     if (extras() && eng() && res.items) {
@@ -259,31 +265,49 @@
     } catch (eF) { res = null; }
     factCostBySku_ = Object.create(null);
     if (!res || res.status !== "success" || !res.items) return;
-    (res.items || []).forEach(function (it) {
+    /* GB-44 п.4: ключи parent и parent|frac (через expand + skuId). */
+    var expanded = expandChewFracItems_(res.items || [], res.versions || [], res.basisMap || {}, res.batchesBySku || {});
+    expanded.forEach(function (it) {
+      if (!it || it.headerOnly) return;
       var key = normSkuKey_(it.sku);
       var fact = it.factCost != null ? Number(it.factCost) : Number(it.cost);
       if (key && isFinite(fact) && fact > 0) factCostBySku_[key] = fact;
+      if (it.skuId) factCostBySku_[String(it.skuId)] = fact;
     });
   }
 
   async function save() {
+    /* GB-44 п.1: сохранение прайса только owner. */
+    if (!isOwner()) { sh().toast("Только владелец"); return; }
     var box = document.getElementById("retailPriceAdminList");
     var st = document.getElementById("retailPriceAdminStatus");
     var inputs = box ? box.querySelectorAll("input[data-rp-key]") : [];
     var items = [];
+    var bad = "";
     inputs.forEach(function (inp) {
+      var price = Number(inp.value);
+      /* GB-44 п.6: запрет пустых/NaN/отрицательных цен. */
+      if (!isFinite(price) || price < 0) {
+        bad = inp.getAttribute("data-rp-key") || "цена";
+        return;
+      }
       items.push({
         key: inp.getAttribute("data-rp-key"),
         kind: inp.getAttribute("data-rp-kind") || "per100",
-        price: Number(inp.value)
+        price: price
       });
     });
+    if (bad) { sh().toast("Некорректная цена: " + bad); return; }
     if (!items.length) {
       sh().toast("Нечего сохранять");
       return;
     }
     var fee = Number(document.getElementById("retailPriceFeeInput") && document.getElementById("retailPriceFeeInput").value);
     var freeFrom = Number(document.getElementById("retailPriceFreeFromInput") && document.getElementById("retailPriceFreeFromInput").value);
+    if (!isFinite(fee) || fee < 0 || !isFinite(freeFrom) || freeFrom < 0) {
+      sh().toast("Некорректная доставка");
+      return;
+    }
     var id = tid();
     if (!id) {
       sh().toast("Нет telegramId");
@@ -299,7 +323,8 @@
         delivery: { fee: fee, freeFrom: freeFrom }
       });
       if (!res || res.status !== "success") {
-        sh().toast((res && res.message) || "Не сохранилось — Deploy Code.gs?");
+        /* GB-44 п.8: без Deploy Code.gs. */
+        sh().toast((res && res.message) || "Не сохранилось");
         if (st) st.textContent = (res && res.message) || "ошибка";
         return;
       }
@@ -307,9 +332,10 @@
         eng().applyRetailPriceMapToUi_(res.items || items, res.delivery || { fee: fee, freeFrom: freeFrom });
       }
       sh().toast("Прайс сохранён, " + (res.saved || items.length));
-      await load({});
+      /* GB-44 п.6: после save — force reload. */
+      await load({ force: true });
     } catch (e) {
-      sh().toast("Сеть / Deploy Code.gs");
+      sh().toast("Ошибка сети");
       if (st) st.textContent = "ошибка сети";
     }
   }
@@ -515,12 +541,35 @@
     return { cur: best, hist: hist };
   }
 
+  /* GB-44 п.16: сегодня по Минску (как week-logic.minskIsoDate_). */
+  function minskToday_() {
+    var L = root.BoinyaWeekLogic;
+    if (L && L.minskIsoDate_) return L.minskIsoDate_(0);
+    try {
+      var parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Europe/Minsk",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).formatToParts(new Date());
+      var y = "", mo = "", da = "";
+      parts.forEach(function (p) {
+        if (p.type === "year") y = p.value;
+        if (p.type === "month") mo = p.value;
+        if (p.type === "day") da = p.value;
+      });
+      if (y && mo && da) return y + "-" + mo + "-" + da;
+    } catch (eTz) {}
+    return new Date().toISOString().slice(0, 10);
+  }
+
   /* t495: родитель без sku_id → заголовок + строки фракций; УХО К не трогаем. */
   /* price-basis-interest-h1: basisMap — себес в цене по sku/skuId. */
-  function expandChewFracItems_(items, versions, basisMap) {
-    var today = new Date().toISOString().slice(0, 10);
+  function expandChewFracItems_(items, versions, basisMap, batchesBySku) {
+    var today = minskToday_();
     var byParent = Object.create(null);
     var basis = basisMap || Object.create(null);
+    var batchesMap = batchesBySku || {};
     CHEW_FRAC_GROUPS_.forEach(function (g) {
       byParent[rcNormSku_(g.parent)] = g;
     });
@@ -528,7 +577,10 @@
     (items || []).forEach(function (it) {
       var g = byParent[rcNormSku_(it && it.sku)];
       if (!g) {
-        out.push(it);
+        /* GB-44 п.13: нефракционные — дата сегодня Минск, не старый effective_from. */
+        var copy = Object.assign({}, it);
+        copy.effectiveFrom = today;
+        out.push(copy);
         return;
       }
       /* t495: общая строка без ввода — только метка группы. */
@@ -545,6 +597,23 @@
         var priceC = factC;
         if (fr.skuId && basis[fr.skuId] != null) priceC = basis[fr.skuId];
         else if (basis[rcNormSku_(fr.sku)] != null) priceC = basis[rcNormSku_(fr.sku)];
+        /* GB-44 п.15: не занулять партии фракций. */
+        var batches = (fr.skuId && batchesMap[fr.skuId]) || [];
+        var batchAvg = null;
+        var batchPcs = null;
+        var lastBatch = batches.length ? batches[batches.length - 1] : null;
+        if (batches.length) {
+          var sumW = 0, sumC = 0, sumPcs = 0, sumPcsW = 0;
+          batches.forEach(function (b) {
+            var w = Number(b.weightKg != null ? b.weightKg : b.weight_kg) || 0;
+            var c = Number(b.costPiece != null ? b.costPiece : b.cost_piece);
+            var pcs = Number(b.pieces);
+            if (w > 0 && isFinite(c)) { sumW += w; sumC += c * w; }
+            if (w > 0 && isFinite(pcs) && pcs > 0) { sumPcsW += w; sumPcs += pcs; }
+          });
+          if (sumW > 0) batchAvg = Math.round((sumC / sumW) * 10000) / 10000;
+          if (sumPcsW > 0) batchPcs = Math.round((sumPcs / sumPcsW) * 10000) / 10000;
+        }
         out.push({
           sku: fr.sku,
           skuId: fr.skuId,
@@ -561,15 +630,17 @@
           pcsPerKg: cur && (cur.pcsPerKg != null ? cur.pcsPerKg : cur.pcs_per_kg != null ? cur.pcs_per_kg : null),
           shrinkPct: null,
           shrink: null,
-          /* t501: дата новой записи = сегодня; не подставлять seed/старый effective_from в инпут. */
+          /* GB-44 п.13: дата = сегодня Минск. */
           effectiveFrom: today,
           builtin: null,
           history: picked.hist,
-          batches: [],
-          batchAvg: null,
-          batchPcsPerKg: null,
-          lastBatchCost: null,
-          lastBatchPcsPerKg: null,
+          batches: batches,
+          batchAvg: batchAvg,
+          batchPcsPerKg: batchPcs,
+          lastBatchCost: lastBatch ? (lastBatch.costPiece != null ? lastBatch.costPiece : lastBatch.cost_piece) : null,
+          lastBatchPcsPerKg: lastBatch && lastBatch.weightKg && lastBatch.pieces
+            ? Math.round((Number(lastBatch.pieces) / Number(lastBatch.weightKg)) * 10000) / 10000
+            : null,
           calcCost: factC
         });
       });
@@ -580,7 +651,7 @@
   function costRows(items, note) {
     var box = document.getElementById("rawCostAdmin");
     if (!box || !isOwner()) return;
-    var today = new Date().toISOString().slice(0, 10);
+    var today = minskToday_();
     /* t496: новый baseline после загрузки списка. */
     rcBaseline_ = Object.create(null);
     var rows = (items || []).map(function (it) {
@@ -672,7 +743,9 @@
       var retailFact = factCostBySku_[normSkuKey_(it.sku)];
       if (retailFact == null && factC != null) retailFact = Number(factC);
       /* price-basis-interest-h1: метка = розничная цена vs факт. */
+      /* GB-44 п.15: розница по полному ключу, fallback на родителя. */
       var retailP = retailPriceBySku_[normSkuKey_(it.sku)];
+      if (retailP == null) retailP = retailPriceBySku_[normSkuKey_(retailMainFromKey_(it.sku))];
       var chip = retailP != null ? interestChipForPrice_(retailP, retailFact) : "";
       var promoteBtn =
         '<button type="button" class="b-btn b-btn--sec b-btn--sm" data-act="rc-promote" data-sku="' +
@@ -787,11 +860,13 @@
     } catch (eR) { res = null; }
     if (!res || res.status !== "success") return;
     (res.items || []).forEach(function (it) {
+      var full = normSkuKey_(it.key);
       var main = normSkuKey_(retailMainFromKey_(it.key));
       var p = Number(it.price);
-      if (!main || !(isFinite(p) && p > 0)) return;
-      /* Берём первую/базовую фракцию как ориентир метки. */
-      if (retailPriceBySku_[main] == null) retailPriceBySku_[main] = p;
+      if (!(isFinite(p) && p > 0)) return;
+      /* GB-44 п.15: полный ключ parent|frac + fallback на родителя. */
+      if (full) retailPriceBySku_[full] = p;
+      if (main && retailPriceBySku_[main] == null) retailPriceBySku_[main] = p;
     });
   }
 
@@ -807,19 +882,23 @@
       box.innerHTML = '<p class="b-lbl" style="margin-top:0">Себес сырья</p><p class="b-note">Не загрузился.</p>';
       return;
     }
-    /* price-basis-interest-h1: кэш факта + розницы для меток. */
+    var expanded = expandChewFracItems_(
+      res.items || [],
+      res.versions || [],
+      res.basisMap || {},
+      res.batchesBySku || {}
+    );
+    /* price-basis-interest-h1 / GB-44 п.4: кэш факта по полным ключам. */
     factCostBySku_ = Object.create(null);
-    (res.items || []).forEach(function (it) {
+    expanded.forEach(function (it) {
+      if (!it || it.headerOnly) return;
       var key = normSkuKey_(it.sku);
       var fact = it.factCost != null ? Number(it.factCost) : Number(it.cost);
       if (key && isFinite(fact) && fact > 0) factCostBySku_[key] = fact;
+      if (it.skuId && isFinite(fact) && fact > 0) factCostBySku_[String(it.skuId)] = fact;
     });
     try { await loadRetailPriceCache_(); } catch (eRc) {}
-    /* t495: развернуть родителей жевалок в строки фракций. */
-    costRows(
-      expandChewFracItems_(res.items || [], res.versions || [], res.basisMap || factCostBySku_),
-      res.shrinkNote || ""
-    );
+    costRows(expanded, res.shrinkNote || "");
   }
 
   /* price-basis-interest-h1: Перенести в цену с подтверждением было→станет. */
@@ -1052,6 +1131,7 @@
 
   function refreshQuiet() {
     var a = document.activeElement;
+    /* GB-44 п.16: не сбрасывать несохранённый ввод (себес + доставка прайса). */
     if (pane === "cost") {
       var costs = document.getElementById("rawCostAdmin");
       if (!costs || (a && costs.contains(a))) return;
@@ -1060,7 +1140,10 @@
     }
     if (!document.getElementById("retailPriceAdminList")) return;
     var box = document.getElementById("retailPriceAdminList");
+    var feeEl = document.getElementById("retailPriceFeeInput");
+    var freeEl = document.getElementById("retailPriceFreeFromInput");
     if (a && box && box.contains(a)) return;
+    if (a && (a === feeEl || a === freeEl)) return;
     load({ force: true, quiet: true });
   }
 
@@ -1073,7 +1156,8 @@
       return true;
     }
     if (act === "rp-reload") { load({ force: true }); return true; }
-    if (act === "rp-save") { save(); return true; }
+    /* GB-44 п.1: Save только при isOwner. */
+    if (act === "rp-save") { if (!isOwner()) { sh().toast("Только владелец"); return true; } save(); return true; }
     if (act === "rp-add") { openAdd(); return true; }
     /* t496: одна кнопка на весь блок себеса. */
     if (act === "rc-save-all") { saveAllCosts(); return true; }

@@ -223,7 +223,8 @@
       { id: "templatesScreen", label: "Шаблоны", roles: "manager,owner,all", go: function () { route.tab = "more"; moreView = "templates"; } },
       { id: "subsScreen", label: "Подписки", roles: "owner,all", go: function () { route.tab = "clients"; route.seg = "pp"; moreView = ""; } },
       { id: "statsScreen", label: "Статистика", roles: "owner,all", go: function () { route.tab = "more"; moreView = "stats"; } },
-      { id: "retailPriceScreen", label: "Прайс", roles: "owner,all", go: function () { route.tab = "more"; moreView = "price"; } },
+      /* GB-44 п.1: Прайс в flyout только owner (без all). */
+      { id: "retailPriceScreen", label: "Прайс", roles: "owner", go: function () { route.tab = "more"; moreView = "price"; } },
       { id: "peopleScreen", label: "Сотрудники", roles: "owner,all", go: function () { route.tab = "more"; moreView = "staff"; } }
     ];
     return items.filter(function (it) {
