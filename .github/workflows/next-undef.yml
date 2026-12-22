@@ -104,3 +104,5 @@ jobs:
         run: node --test boinya-c/next/gb42-templates.test.mjs
       - name: GB-44 price / sebes canon
         run: node --test boinya-c/next/gb44-price-sebes.test.mjs
+      - name: GB-41 stats D1 / no_tax / staff wages
+        run: node --test boinya-c/next/gb41-stats.test.mjs

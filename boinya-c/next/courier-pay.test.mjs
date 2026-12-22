@@ -102,6 +102,7 @@ test("ПП2 не входит в сбор и не спрашивает опла�
 });
 
 test("статистика показывает ту же дорогу как выплату", () => {
-  assert.match(statsSrc, /line\("Выплата", now \? moneyText\(now\.road\)/);
+  /* GB-41: ЗП-карточка — staff list; ставка курьера та же 4 BYN × доставки. */
   assert.match(statsSrc, /4 BYN на каждую отвезено доставку/);
+  assert.match(statsSrc, /periodRes\.staff|staffList/);
 });
