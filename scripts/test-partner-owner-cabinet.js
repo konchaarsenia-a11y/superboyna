@@ -72,14 +72,14 @@ const gsSrc = fs.readFileSync(gsPath, "utf8");
 
 const workerTids = extractConstAssign_(workerSrc, "PARTNER_CANON_OWNER_TIDS");
 const workerUsers = extractConstAssign_(workerSrc, "PARTNER_CANON_OWNER_USERS");
-if (workerTids.indexOf("827494606") < 0) {
-  fail("worker must keep helper as canon owner tid");
+if (/827494606|650923866/.test(workerTids)) {
+  fail("worker canon owner tids must come from PARTNER_OWNER_TIDS, not hardcoded");
 }
 if (workerTids.indexOf("650923866") >= 0) {
   fail("worker must drop Arseniy from canon owner tids");
 }
-if (workerUsers.indexOf("one_more_person_228") < 0) {
-  fail("worker must keep helper as canon owner username");
+if (/one_more_person_228|arseniyhotko/.test(workerUsers)) {
+  fail("worker canon owner usernames must come from PARTNER_OWNER_USERNAMES, not hardcoded");
 }
 if (workerUsers.indexOf("arseniyhotko") >= 0) {
   fail("worker must drop Arseniy from canon owner usernames");
@@ -112,14 +112,14 @@ if (/PARTNER_ARSENIY/.test(extractFn_(workerSrc, "partnerEnsureLiveTestAccess_")
   fail("partnerEnsureLiveTestAccess_ must not auto-revoke Arseniy Access");
 }
 
-if (!/CANON_OWNER_TIDS_\s*=\s*\[[^\]]*827494606[^\]]*\]/.test(appSrc)) {
-  fail("varka/app.html must keep helper as canon owner tid");
+if (/650923866|827494606/.test(appSrc)) {
+  fail("varka/app.html must not hardcode owner telegram ids");
 }
-if (!/CANON_OWNER_TIDS_\s*=\s*\[[^\]]*650923866/.test(appSrc)) {
-  fail("varka/app.html must keep Arseniy on canon owner tids");
+if (!/CANON_OWNER_TIDS_\s*=\s*\[\s*\]/.test(appSrc)) {
+  fail("varka/app.html owner tids must come only from partnerGetMe flags");
 }
-if (!/CANON_OWNER_USERS_\s*=\s*\[[^\]]*one_more_person_228[^\]]*\]/.test(appSrc)) {
-  fail("varka/app.html must keep helper as canon owner username");
+if (!/function isCanonOwnerUser_/.test(appSrc) || !/serverOwnerFlag_\(acc\)/.test(appSrc)) {
+  fail("varka owner mode must use partnerGetMe flags");
 }
 if (/CANON_OWNER_USERS_\s*=\s*\[[^\]]*arseniyhotko/.test(appSrc)) {
   fail("varka/app.html must drop Arseniy from canon owner usernames");
@@ -244,6 +244,7 @@ vm.runInContext(
   ].join("\n"),
   sandbox
 );
+vm.runInContext('PARTNER_CANON_OWNER_TIDS.push("827494606"); PARTNER_CANON_OWNER_USERS.push("one_more_person_228");', sandbox);
 
 const helper = { username: "one_more_person_228", telegramId: "827494606" };
 const arseniy = { username: "arseniyhotko", telegramId: "650923866" };

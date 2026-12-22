@@ -149,6 +149,9 @@ vm.runInContext(
     workerSrc.slice(a0, a1),
     extractFn_(workerSrc, "authApplyEnvConfig_"),
     "var _authEnforceFlag = true;",
+    extractFn_(workerSrc, "partnerNeedsVerifiedAuth_"),
+    extractFn_(workerSrc, "partnerIsAdminWrite_"),
+    extractFn_(workerSrc, "partnerAdminWriteOk_"),
     extractFn_(workerSrc, "handleAction_"),
     extractFn_(workerSrc, "partnerAdminRoleNorm_"),
     extractFn_(workerSrc, "partnerAdminRowOpen_"),
@@ -164,7 +167,7 @@ vm.runInContext(
 );
 
 const T = sb.__t;
-const ENV = { DB: {}, TELEGRAM_BOT_TOKEN: BOT_TOKEN, OWNER_TELEGRAM_IDS: OWNER_ALL };
+const ENV = { DB: {}, TELEGRAM_BOT_TOKEN: BOT_TOKEN, OWNER_TELEGRAM_IDS: OWNER_ALL, PARTNER_OWNER_TIDS: HELPER, PARTNER_OWNER_USERNAMES: "one_more_person_228" };
 
 function idsOf(list, key) {
   return (list || []).map((row) => String(row && row[key] || "")).filter(Boolean);

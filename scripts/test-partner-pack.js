@@ -88,7 +88,7 @@ if (!/CONFIRM=WIPE_ALL/.test(wipeScript) || !/partnerWipeOrderHistories/.test(wi
 }
 
 // --- varka UI ---
-if (!/APP_VER = "3\.3\.69"/.test(varkaSrc)) fail("varka APP_VER must be 3.3.69");
+if (!/APP_VER = "3\.3\.70"/.test(varkaSrc)) fail("varka APP_VER must be 3.3.70");
 if (!/vr_c_piece: \{ presets: \[48, 73, 96, 120\], unit: "шт", custom: false \}/.test(varkaSrc)) {
   fail("coupon qty must be presets-only (custom: false)");
 }

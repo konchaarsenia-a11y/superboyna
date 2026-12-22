@@ -143,6 +143,7 @@ vm.runInContext(
   ].join("\n"),
   sandbox
 );
+vm.runInContext('PARTNER_CANON_OWNER_TIDS.push("827494606"); PARTNER_CANON_OWNER_USERS.push("one_more_person_228");', sandbox);
 
 const tidParams = { username: "one_more_person_228", telegramId: "827494606" };
 if (sandbox.isPartnerManualAccessUser_(tidParams)) {

@@ -215,13 +215,14 @@ vm.runInContext(
   ].join("\n"),
   sandbox
 );
+vm.runInContext('PARTNER_CANON_OWNER_TIDS.push("827494606"); PARTNER_CANON_OWNER_USERS.push("one_more_person_228");', sandbox);
 
 const arseniy = { username: "arseniyhotko", telegramId: "650923866" };
 const helper = { username: "one_more_person_228", telegramId: "827494606" };
 const stranger = { username: "clinic_staff", telegramId: "111", actorUsername: "clinic_staff" };
 
 if (sandbox.isPartnerCanonOwner_(arseniy)) fail("Arseniy must not be canon owner");
-if (!sandbox.partnerCanWriteAccess_({ telegramId: "650923866" })) {
+if (!sandbox.partnerCanWriteAccess_({ telegramId: "650923866", _actorRole: "owner" })) {
   fail("Boinya operator Arseniy must be able to grant/revoke Access");
 }
 if (!sandbox.partnerCanWriteAccess_({ telegramId: "827494606", actorUsername: "one_more_person_228" })) {
@@ -248,7 +249,7 @@ const staffAdmin = {
     }
   ]
 };
-if (sandbox.partnerActorGrantBlock_(staffAdmin, { telegramId: "650923866" })) {
+if (sandbox.partnerActorGrantBlock_(staffAdmin, { telegramId: "650923866", _actorRole: "owner" })) {
   fail("Arseniy staff row must not block Boinya grant");
 }
 if (sandbox.partnerActorGrantBlock_(staffAdmin, { telegramId: "827494606", actorUsername: "one_more_person_228" })) {

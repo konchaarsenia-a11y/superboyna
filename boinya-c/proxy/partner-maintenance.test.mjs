@@ -143,6 +143,9 @@ vm.runInContext(
     "var _authEnforceFlag = true;",
     workerSrc.match(/const AUTH_COST_ACTIONS_RE = .+/)[0],
     workerSrc.match(/const AUTH_ACTOR_AS_TID_RE = .+/)[0],
+    extractFn_(workerSrc, "partnerNeedsVerifiedAuth_"),
+    extractFn_(workerSrc, "partnerIsAdminWrite_"),
+    extractFn_(workerSrc, "partnerAdminWriteOk_"),
     extractFn_(workerSrc, "handleAction_"),
     extractFn_(workerSrc, "stampVarkaAdminOwner_"),
     extractFn_(workerSrc, "partnerAdminRoleNorm_"),
@@ -168,7 +171,9 @@ const ENV = {
   DB: {},
   TELEGRAM_BOT_TOKEN: BOT_TOKEN,
   PARTNER_BOT_TOKEN: BOT_TOKEN,
-  OWNER_TELEGRAM_IDS: OWNER
+  OWNER_TELEGRAM_IDS: OWNER,
+  PARTNER_OWNER_TIDS: HELPER,
+  PARTNER_OWNER_USERNAMES: "one_more_person_228"
 };
 
 function flagOn(extra) {
@@ -411,7 +416,7 @@ test("allowOwners false replaces the owner /start button with the maintenance ph
 });
 
 test("mini app locks on a maintenance payload and hides the other screens", () => {
-  assert.match(varkaSrc, /APP_VER = "3\.3\.69"/);
+  assert.match(varkaSrc, /APP_VER = "3\.3\.70"/);
   assert.match(varkaSrc, /src="assets\/maintenance\.jpg"/);
   assert.match(varkaSrc, /openTelegramLink/);
   const els = {};
