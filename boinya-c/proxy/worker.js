@@ -38268,9 +38268,26 @@ async function partnerUpsertOrdersRowFromPartner_(env, order) {
   const name = String(order.locationName || order.userName || "Партнёр").trim() || "Партнёр";
   const basket = partnerBasketForClients_(order.basket || []);
   const rowId = "PARTNER:" + poId;
-  const noteBits = [];
-  if (order.note) noteBits.push(String(order.note));
-  noteBits.push("po:" + poId);
+  // hot-fix #811: без po:<id> в note — связка только id + meta_json.partnerOrderId
+  const note = String(order.note || "").trim();
+  // hot-fix #812: цена заявки → meta.orderPrice (как saveOrder_/clientFromRow_)
+  const meta = {
+    partnerOrderId: poId,
+    locationId: order.locationId || "",
+    networkId: order.networkId || ""
+  };
+  const totalN =
+    order.totalByn != null && order.totalByn !== "" ? partnerMoney_(order.totalByn) : 0;
+  if (totalN > 0) {
+    meta.orderPrice = totalN;
+    meta.totalByn = totalN;
+  }
+  if (order.treatsByn != null && isFinite(Number(order.treatsByn))) {
+    meta.treatsByn = partnerMoney_(order.treatsByn);
+  }
+  if (order.deliveryByn != null && isFinite(Number(order.deliveryByn))) {
+    meta.deliveryByn = partnerMoney_(order.deliveryByn);
+  }
   await upsertOrderRow_(
     env,
     {
@@ -38280,18 +38297,14 @@ async function partnerUpsertOrdersRowFromPartner_(env, order) {
       client: name,
       match_key: partnerPointKey_(name),
       address: String(order.address || "").trim(),
-      note: noteBits.join(" · "),
+      note: note,
       phone: "",
       basket_json: JSON.stringify(basket),
       segment: "ПАРТНЁР",
       source: "partner",
       status: "active",
       updated_at: new Date().toISOString(),
-      meta_json: JSON.stringify({
-        partnerOrderId: poId,
-        locationId: order.locationId || "",
-        networkId: order.networkId || ""
-      })
+      meta_json: JSON.stringify(meta)
     },
     { touch: true }
   );

@@ -23,7 +23,15 @@ test("save: soft address missing, no hard return (order-address-soft-required-h1
   /* старый hard-block убран */
   assert.doesNotMatch(saveFn, /Заполните подъезд, код домофона, этаж и квартиру/);
   assert.doesNotMatch(saveFn, /await sh\(\)\.alert\(\{ text: "Укажите подъезд" \}\);\s*return;/);
-  /* street/phone по-прежнему блокируют */
+  /* street/phone по-прежнему блокируют (кроме партнёров) */
   assert.match(saveFn, /Укажите адрес доставки/);
+  assert.match(saveFn, /Укажите телефон/);
+  // hot-fix #811: партнёрам телефон не обязателен
+  assert.match(saveFn, /orderType !== ["']partner["'] && !String\(state\.phone/);
+});
+
+test("hot-fix #811: partner save без телефона разрешён, обычный — нет", () => {
+  assert.match(saveFn, /партнёрам телефон не обязателен/);
+  assert.match(saveFn, /state\.orderType !== ["']partner["']/);
   assert.match(saveFn, /Укажите телефон/);
 });

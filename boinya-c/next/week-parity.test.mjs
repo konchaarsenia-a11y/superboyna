@@ -151,6 +151,13 @@ test("пропуски карточки: тип, адрес, телефон, к�
   assert.deepEqual(L.clientGaps({
     segment: "БП", address: "ул", phone: "1", basket: [{}]
   }), ["partner"]);
+  // hot-fix #811: партнёру без телефона — не phone gap
+  assert.deepEqual(L.clientGaps({
+    segment: "ПАРТНЁР", address: "ул", basket: [{}]
+  }), []);
+  assert.deepEqual(L.clientGaps({
+    source: "partner", address: "ул", basket: [{}], partnerOrderId: "po_x"
+  }), []);
 });
 
 test("тост people-write: точно только после таблицы", () => {
