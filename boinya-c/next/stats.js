@@ -61,6 +61,7 @@
       if (!roll || roll.ok === false || roll.revenue == null || !formulas() || !formulas().formulaClose_) return null;
       setup = setup || {};
       // GB-38: no_rent / аренда из setup месяца статистики
+      // GB-41: noTax → налог 0
       return formulas().formulaClose_({
         monthKey: monthKey || "",
         revenue: roll.revenue,
@@ -68,6 +69,7 @@
         rows: (pack && pack.expenses) || [],
         repairs: (pack && pack.amort) || [],
         noRent: L().statsNoRentActive_ ? L().statsNoRentActive_(setup) : !!(setup.noRent || setup.no_rent),
+        noTax: L().statsNoTaxActive_ ? L().statsNoTaxActive_(setup) : !!(setup.noTax || setup.no_tax),
         setupRentEntered: !!(setup.rentEntered && !(setup.noRent || setup.no_rent)),
         setupRent: setup.rent
       });
@@ -238,6 +240,10 @@
     if (rentUnlocked) noRentOn = false;
     html += '<label class="b-note" style="display:flex;gap:8px;align-items:center;margin:8px 0 6px">' +
       '<input type="checkbox" id="statsNoRent" data-act="st-no-rent"' + (noRentOn ? " checked" : "") + '> Аренды нет</label>';
+    /* GB-41: галочка «Без налога» рядом с арендой. */
+    var noTaxOn = L().statsNoTaxActive_ ? L().statsNoTaxActive_(setupRent) : !!(setupRent.noTax || setupRent.no_tax);
+    html += '<label class="b-note" style="display:flex;gap:8px;align-items:center;margin:8px 0 6px">' +
+      '<input type="checkbox" id="statsNoTax" data-act="st-no-tax"' + (noTaxOn ? " checked" : "") + '> Без налога</label>';
     if (!noRentOn) {
       html += '<label class="b-field"><span class="b-field__label">Аренда, BYN</span>' +
         '<input class="b-field__input" type="number" inputmode="decimal" step="0.01" min="0" id="statsRentAmount" value="' +
@@ -258,7 +264,12 @@
       if (closed.amortNote) html += '<p class="b-note">' + esc(closed.amortNote) + "</p>";
       html += line("Остаток доставки в чистое", moneyText(closed.deliveryRest));
       html += '<p class="b-note">0,60 на доставку уже внутри валовой маржи, второй раз не прибавляется.</p>';
-      html += line("Налог 20%", moneyText(closed.tax));
+      /* GB-41: при noTax — «не облагается», иначе 20%. */
+      if (closed.noTax || closed.taxLabel === "не облагается") {
+        html += line("Налог", "не облагается");
+      } else {
+        html += line("Налог 20%", moneyText(closed.tax));
+      }
       html += line("Прибыль после налога", moneyText(closed.afterTax));
       /* stats-ads-expense-h1: строка Реклама + итог за вычетом; ввод хранится в D1 stats_ads_expense. */
       html += line("Реклама", meta.adsEntered ? moneyText(adsAmount) : "не введено");
@@ -287,15 +298,22 @@
 
     var setup = meta.setup || {};
     html += '<article class="b-card" style="margin-top:12px"><p class="b-lbl" style="margin-top:0">Зарплата</p>';
-    var cutterName = setup.cutter && setup.cutter.name ? setup.cutter.name : "не выбран";
-    var courierName = setup.courier && setup.courier.name ? setup.courier.name : "не выбран";
-    html += line("Нарезчик-сборщик", cutterName);
-    html += line("ЗП за период", now ? moneyText(now.wage) : "нет данных");
-    html += '<p class="b-note">ЗП уже внутри себестоимости. В прибыль второй раз не входит.</p>';
-    html += '<p class="b-note">' + esc((roll && roll.wageNote) || "В памяти доставок нет, кто нарезал каждую строку. Вся сумма за период у выбранного нарезчика-сборщика.") + "</p>";
-    html += line("Курьер", courierName);
-    html += line("Выплата", now ? moneyText(now.road) : "нет данных");
-    html += '<p class="b-note">4 BYN на каждую отвезено доставку. Это та же «Дорога» в себестоимости, в прибыль второй раз не входит.</p>';
+    /* GB-41: реальные ЗП > 0 из getStats.staff (нарезка+сборка+курьер), без фикс. слотов. */
+    var staffList = Array.isArray(periodRes.staff) ? periodRes.staff.filter(function (s) {
+      return s && Number(s.wage) > 0;
+    }) : [];
+    if (!staffList.length) {
+      html += line("Начисления", "нет данных");
+    } else {
+      var si;
+      for (si = 0; si < staffList.length; si++) {
+        var st = staffList[si] || {};
+        html += line(st.name || "Сотрудник", moneyText(st.wage));
+      }
+      if (periodRes.staffCost != null) html += line("Всего ЗП", moneyText(periodRes.staffCost));
+    }
+    html += '<p class="b-note">ЗП из нарезки/сборки по дням и 4 BYN на каждую отвезено доставку курьеру. Уже внутри себестоимости, в прибыль второй раз не входит.</p>';
+    html += '<p class="b-note">' + esc((roll && roll.wageNote) || "Показаны только сотрудники с начислением больше нуля.") + "</p>";
     html += "</article>";
 
     var econ = economyOf(meta.bpSource) || economyOf(periodRes);
@@ -715,6 +733,9 @@
         noRent: noRent ? 1 : 0
       };
       if (!noRent) payload.rent = rentRaw === "" ? "" : rentRaw;
+      /* GB-41: при сохранении аренды не сбрасывать no_tax. */
+      var taxCb = document.getElementById("statsNoTax");
+      if (taxCb) payload.noTax = taxCb.checked ? 1 : 0;
       var res = await api().apiPost(payload);
       if (!res || res.status !== "success") {
         sh().toast((res && res.message) || "Не сохранилось");
@@ -725,6 +746,38 @@
       delete cache[cacheKey()];
       load({ force: true });
     } catch (eSaveRent) {
+      sh().toast("Ошибка сохранения");
+    }
+  }
+
+  /* GB-41: сохранить флаг no_tax. */
+  async function saveNoTax(on) {
+    var bill = view.mode === "range" ? String(view.to || "").slice(0, 7) : ensureMonth();
+    if (!/^\d{4}-\d{2}$/.test(bill)) {
+      sh().toast("Нет месяца");
+      return;
+    }
+    try {
+      var payload = {
+        action: "saveStatsMonthMoney",
+        month: bill,
+        noTax: on ? 1 : 0
+      };
+      var rentCb = document.getElementById("statsNoRent");
+      if (rentCb) payload.noRent = rentCb.checked ? 1 : 0;
+      if (rentCb && !rentCb.checked) {
+        var rentInp = document.getElementById("statsRentAmount");
+        if (rentInp) payload.rent = String(rentInp.value || "").trim();
+      }
+      var res = await api().apiPost(payload);
+      if (!res || res.status !== "success") {
+        sh().toast((res && res.message) || "Не сохранилось");
+        return;
+      }
+      sh().toast(on ? "Без налога" : "Налог 20%");
+      delete cache[cacheKey()];
+      load({ force: true });
+    } catch (eTax) {
       sh().toast("Ошибка сохранения");
     }
   }
@@ -751,6 +804,12 @@
       return true;
     }
     if (act === "st-rent-save") { saveRent({ noRent: false }); return true; }
+    /* GB-41: галочка «Без налога». */
+    if (act === "st-no-tax") {
+      var taxEl = document.getElementById("statsNoTax");
+      saveNoTax(!!(taxEl && taxEl.checked));
+      return true;
+    }
     return false;
   }
 

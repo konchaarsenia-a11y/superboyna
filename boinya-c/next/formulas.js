@@ -1071,8 +1071,11 @@
     var amortRow = recon[recon.length - 1];
     var projectSum = kopeck_(bucket.project.coupon + bucket.project.tool + bucket.project.smm + bucket.project.other);
     var profit = kopeck_(gross - rent + gapSum - projectSum - amort.amount + amortRow.gap);
-    var tax = profit > 0 ? kopeck_(profit * TAX_RATE_) : 0;
-    var afterTax = kopeck_(profit - tax);
+    /* GB-41: noTax → налог 0, afterTax = profit; иначе 20%. */
+    var noTax = !!(input.noTax || input.no_tax);
+    var taxRate = noTax ? 0 : TAX_RATE_;
+    var tax = !noTax && profit > 0 ? kopeck_(profit * TAX_RATE_) : 0;
+    var afterTax = noTax ? profit : kopeck_(profit - tax);
     return {
       revenue: revenue,
       gross: gross,
@@ -1095,8 +1098,10 @@
       amortNote: amort.note,
       amortForward: amort.forward,
       profit: profit,
-      taxRate: TAX_RATE_,
+      noTax: noTax,
+      taxRate: taxRate,
       tax: tax,
+      taxLabel: noTax ? "не облагается" : "",
       afterTax: afterTax
     };
   }

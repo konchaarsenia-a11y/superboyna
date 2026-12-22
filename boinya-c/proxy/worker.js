@@ -3984,6 +3984,12 @@ async function ensureStatsMoney_(env) {
       "ALTER TABLE stats_month_money ADD COLUMN no_rent INTEGER DEFAULT 0"
     ).run();
   } catch (eNoRentCol) {}
+  /* GB-41: ленивая колонка no_tax — налог 0 при галочке «Без налога». */
+  try {
+    await env.DB.prepare(
+      "ALTER TABLE stats_month_money ADD COLUMN no_tax INTEGER DEFAULT 0"
+    ).run();
+  } catch (eNoTaxCol) {}
   await env.DB.prepare(
     "CREATE TABLE IF NOT EXISTS stats_role_assign (" +
       "role TEXT NOT NULL, tg_id TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', from_month TEXT NOT NULL, updated_at TEXT, PRIMARY KEY (role, from_month))"
@@ -4002,6 +4008,7 @@ async function getStatsMonthSetup_(params, env) {
     rentEntered: false,
     rentFrom: "",
     noRent: false,
+    noTax: false,
     lightBill: null,
     packBill: null,
     amort: null,
@@ -4017,6 +4024,8 @@ async function getStatsMonthSetup_(params, env) {
     const row = await env.DB.prepare("SELECT * FROM stats_month_money WHERE month = ?").bind(month).first();
     // GB-38: no_rent=1 → аренда 0, без переноса из прошлых месяцев
     const noRent = !!(row && Number(row.no_rent) === 1);
+    /* GB-41: no_tax=1 → налог 0, прибыль после налога = до налога. */
+    const noTax = !!(row && Number(row.no_tax) === 1);
     let rent = 0;
     let rentEntered = false;
     let rentFrom = "";
@@ -4045,6 +4054,7 @@ async function getStatsMonthSetup_(params, env) {
       rentEntered: rentEntered,
       rentFrom: rentFrom,
       noRent: noRent,
+      noTax: noTax,
       lightBill: row && row.light_bill != null ? Number(row.light_bill) : null,
       packBill: row && row.pack_bill != null ? Number(row.pack_bill) : null,
       amort: row && row.amort != null ? Number(row.amort) : null,
@@ -4063,23 +4073,36 @@ async function saveStatsMonthMoney_(params, env) {
   if (!/^\d{4}-\d{2}$/.test(month)) return { status: "error", message: "month" };
   if (!env || !env.DB) return { status: "error", message: "нет базы" };
   await ensureStatsMoney_(env);
-  // GB-38: no_rent=1 → rent NULL (аренда 0, без переноса дальше как «введённая»)
-  const noRentFlag = params && (params.noRent === 1 || params.noRent === true || params.noRent === "1" ||
-    params.no_rent === 1 || params.no_rent === true || params.no_rent === "1");
-  const rentVal = noRentFlag ? null : statsMoneyOrNull_(params && params.rent);
-  const noRentVal = noRentFlag ? 1 : 0;
   // GB-38: не затирать light/pack/… если UI шлёт только rent/no_rent
   let prev = null;
   try {
     prev = await env.DB.prepare("SELECT * FROM stats_month_money WHERE month = ?").bind(month).first();
   } catch (ePrev) { prev = null; }
+  function hasParam_(key) {
+    return !!(params && Object.prototype.hasOwnProperty.call(params, key));
+  }
+  function flagOn_(v) {
+    return v === 1 || v === true || v === "1";
+  }
+  // GB-38: no_rent=1 → rent NULL; GB-41: не сбрасывать флаги, если поле не пришло
+  let noRentVal = prev && Number(prev.no_rent) === 1 ? 1 : 0;
+  if (hasParam_("noRent") || hasParam_("no_rent")) {
+    noRentVal = flagOn_(params.noRent != null ? params.noRent : params.no_rent) ? 1 : 0;
+  }
+  let noTaxVal = prev && Number(prev.no_tax) === 1 ? 1 : 0;
+  if (hasParam_("noTax") || hasParam_("no_tax")) {
+    noTaxVal = flagOn_(params.noTax != null ? params.noTax : params.no_tax) ? 1 : 0;
+  }
+  let rentVal = prev && prev.rent != null ? Number(prev.rent) : null;
+  if (noRentVal === 1) rentVal = null;
+  else if (hasParam_("rent")) rentVal = statsMoneyOrNull_(params.rent);
   function keepMoney_(key, col) {
-    if (params && Object.prototype.hasOwnProperty.call(params, key)) return statsMoneyOrNull_(params[key]);
+    if (hasParam_(key)) return statsMoneyOrNull_(params[key]);
     return prev && prev[col] != null ? Number(prev[col]) : null;
   }
   await env.DB.prepare(
-    "INSERT INTO stats_month_money (month, rent, light_bill, pack_bill, amort, smm, other, no_rent, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) " +
-      "ON CONFLICT(month) DO UPDATE SET rent = excluded.rent, light_bill = excluded.light_bill, pack_bill = excluded.pack_bill, amort = excluded.amort, smm = excluded.smm, other = excluded.other, no_rent = excluded.no_rent, updated_at = excluded.updated_at"
+    "INSERT INTO stats_month_money (month, rent, light_bill, pack_bill, amort, smm, other, no_rent, no_tax, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(month) DO UPDATE SET rent = excluded.rent, light_bill = excluded.light_bill, pack_bill = excluded.pack_bill, amort = excluded.amort, smm = excluded.smm, other = excluded.other, no_rent = excluded.no_rent, no_tax = excluded.no_tax, updated_at = excluded.updated_at"
   ).bind(
     month,
     rentVal,
@@ -4089,6 +4112,7 @@ async function saveStatsMonthMoney_(params, env) {
     keepMoney_("smm", "smm"),
     keepMoney_("other", "other"),
     noRentVal,
+    noTaxVal,
     new Date().toISOString()
   ).run();
   return getStatsMonthSetup_({ month: month }, env);
@@ -19403,212 +19427,194 @@ async function stampStatsFormulaD1_(res, params, env) {
   return res;
 }
 
-/** Статистика: GAS-снимок + формула доставок и оборота из D1. force=1 тоже с D1. */
-async function cutoverGetStats_(params, env, ctx) {
-  const force = String((params && params.force) || "") === "1" || (params && params.force) === true;
-  const mode = String((params && (params.mode || params.expected)) || "").toLowerCase();
-  const monthRaw = String((params && (params.month || params.monthKey)) || "").trim();
-  const monthKey = /^\d{4}-\d{2}$/.test(monthRaw) ? monthRaw : "";
-  const snapKey = monthKey ? "getStats28:" + monthKey : "getStats28";
+/* GB-41: подпись месяца для getStats (как statsMonthLabelRu_ на фронте). */
+function statsMonthLabelRuD1_(monthKey) {
+  const mk = String(monthKey || "");
+  const parts = mk.split("-");
+  if (parts.length < 2) return mk || "—";
+  const y = Number(parts[0]);
+  const mo = Number(parts[1]);
+  const names = [
+    "январь", "февраль", "март", "апрель", "май", "июнь",
+    "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"
+  ];
+  const name = names[mo - 1] || mk;
+  return name.charAt(0).toUpperCase() + name.slice(1) + " " + y;
+}
 
-  // expected/range — всегда живой GAS (другие даты)
-  if (
-    force ||
-    mode === "expected" ||
-    mode === "expect" ||
-    mode === "range" ||
-    (params && (params.dateFrom || params.fromDate || params.from)) ||
-    (params && (params.expected === "1" || params.expected === 1 || params.expected === true))
-  ) {
-    const live = await gasProxy_("getStats", params, env, { write: false });
-    if (live && live.status === "success") await stampStatsFormulaD1_(live, params, env);
-    if (live && live.status === "success" && env && env.DB && !mode && !params.dateFrom && !params.fromDate) {
-      try {
-        const mk =
-          String((live && live.monthKey) || monthKey || "").trim() ||
-          "";
-        const key = /^\d{4}-\d{2}$/.test(mk) ? "getStats28:" + mk : snapKey;
-        await putSnap_(env, key, Object.assign({}, live, { cachedAt: new Date().toISOString() }));
-        // legacy alias для текущего месяца без month в запросе
-        if (key.indexOf("getStats28:") === 0) {
-          await putSnap_(env, "getStats28", Object.assign({}, live, { cachedAt: new Date().toISOString() }));
-        }
-      } catch (eS) {}
+/* GB-41: реальные ЗП за месяц — нарезка + сборка + 4×доставки курьеру. */
+async function buildStatsStaffWagesD1_(env, month) {
+  const out = [];
+  if (!env || !env.DB || !/^\d{4}-\d{2}$/.test(String(month || ""))) return out;
+  const by = Object.create(null);
+  function bump_(id, name, amount, kind) {
+    const pay = Math.round((Number(amount) || 0) * 100) / 100;
+    if (!(pay > 0)) return;
+    const key = String(id || name || "").trim();
+    if (!key) return;
+    if (!by[key]) {
+      by[key] = {
+        id: String(id || ""),
+        name: String(name || key),
+        wage: 0,
+        cut: 0,
+        assembly: 0,
+        courier: 0
+      };
     }
-    if (live && live.status === "success") {
-      live.cutover = true;
-      live.fromGas = true;
-      live.sandbox = false;
-      return live;
+    by[key].wage = Math.round((by[key].wage + pay) * 100) / 100;
+    if (kind && by[key][kind] != null) {
+      by[key][kind] = Math.round((by[key][kind] + pay) * 100) / 100;
     }
-    // finish-only / GAS skip: отдать D1-snap, не падать в sheets_finish_only.
-    const snapForce = await getSnapRaw_(env, monthKey ? "getStats28:" + monthKey : snapKey);
-    if (snapForce && snapForce.status === "success" && (snapForce.fact || snapForce.bp || snapForce.month)) {
-      const outF = Object.assign({}, snapForce, {
-        cutover: true,
-        fromD1: true,
-        fromGas: false,
-        sheetsFinishOnly: !!(live && live.sheetsFinishOnly),
-        sandbox: false
-      });
-      await stampStatsFormulaD1_(outF, params, env);
-      return outF;
-    }
-    return live && live.sheetsFinishOnly
-      ? Object.assign({}, live, { cutover: true, fromD1: true, fromGas: false })
-      : { status: "error", message: "gas_proxy_failed", cutover: true, action: "getStats" };
+    if (name) by[key].name = String(name);
   }
+  try {
+    const listed = await listCuttingWages_({ month: month }, env);
+    const days = (listed && listed.days) || [];
+    for (let i = 0; i < days.length; i++) {
+      const d = days[i] || {};
+      const kind = String(d.role || "") === "assembly" ? "assembly" : "cut";
+      bump_(d.cutterId, d.cutterName, d.wage, kind);
+    }
+  } catch (eW) {}
+  try {
+    const setup = await getStatsMonthSetup_({ month: month }, env);
+    const from = month + "-01";
+    const to = month + "-31";
+    let nDel = 0;
+    try {
+      const row = await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM deliveries WHERE date_iso >= ? AND date_iso <= ? AND delivered = 1"
+      )
+        .bind(from, to)
+        .first();
+      nDel = Number(row && row.n) || 0;
+    } catch (eDel) {
+      nDel = 0;
+    }
+    const courierPay = Math.round(nDel * 4 * 100) / 100;
+    const c = (setup && setup.courier) || {};
+    if (courierPay > 0 && (c.tgId || c.name)) {
+      bump_(c.tgId, c.name || "Курьер", courierPay, "courier");
+    }
+  } catch (eC) {}
+  Object.keys(by).forEach(function (k) {
+    if (by[k] && by[k].wage > 0) out.push(by[k]);
+  });
+  out.sort(function (a, b) {
+    return String(a.name || "").localeCompare(String(b.name || ""), "ru");
+  });
+  return out;
+}
 
-  // чужой месяц без force — не отдавать snap текущего месяца
-  if (monthKey) {
-    const monthSnap = await getSnapRaw_(env, "getStats28:" + monthKey);
-    const monthOk =
-      monthSnap &&
-      monthSnap.status === "success" &&
-      (monthSnap.fact || monthSnap.bp || monthSnap.month) &&
-      String(monthSnap.monthKey || "") === monthKey;
-    if (monthOk) {
-      if (ctx && typeof ctx.waitUntil === "function") {
-        ctx.waitUntil(
-          (async function () {
-            try {
-              const liveBg = await gasProxy_("getStats", params || {}, env, { write: false });
-              if (liveBg && liveBg.status === "success" && env && env.DB) {
-                await stampStatsFormulaD1_(liveBg, params, env);
-                await putSnap_(
-                  env,
-                  "getStats28:" + monthKey,
-                  Object.assign({}, liveBg, { cachedAt: new Date().toISOString() })
-                );
-              }
-            } catch (eR) {}
-          })()
-        );
+/* GB-41: полный getStats из D1 (orders/deliveries/costs/wages), без GAS. */
+async function buildStatsFromD1_(params, env) {
+  params = params || {};
+  if (!env || !env.DB) {
+    return { status: "error", message: "нет базы", cutover: true, fromD1: true, fromGas: false, action: "getStats" };
+  }
+  let monthKey = String(params.month || params.monthKey || "").trim();
+  let from = String(params.dateFrom || params.fromDate || params.from || "").slice(0, 10);
+  let to = String(params.dateTo || params.toDate || params.to || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}$/.test(monthKey)) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      monthKey = from.slice(0, 7);
+    } else {
+      try {
+        monthKey = todayIsoMinskD1_().slice(0, 7);
+      } catch (eMk) {
+        monthKey = new Date().toISOString().slice(0, 7);
       }
-      const monthOut = Object.assign({}, monthSnap, {
-        cutover: true,
-        swr: true,
-        fromD1: true,
-        fromGas: false,
-        sandbox: false,
-        cachedAt: monthSnap.cachedAt || ""
-      });
-      await stampStatsFormulaD1_(monthOut, params, env);
-      return monthOut;
     }
-    // нет валидного snap на этот месяц — GAS; при finish-only не ходим в лист.
-    const liveM = await gasProxy_("getStats", params || {}, env, { write: false });
-    if (liveM && liveM.status === "success") await stampStatsFormulaD1_(liveM, params, env);
-    if (liveM && liveM.status === "success" && env && env.DB) {
-      try {
-        await putSnap_(
-          env,
-          "getStats28:" + monthKey,
-          Object.assign({}, liveM, { cachedAt: new Date().toISOString() })
-        );
-      } catch (eSM) {}
-    }
-    if (liveM && liveM.status === "success") {
-      liveM.cutover = true;
-      liveM.fromGas = true;
-      liveM.sandbox = false;
-      return liveM;
-    }
-    return liveM && liveM.sheetsFinishOnly
-      ? {
-          status: "error",
-          message: "stats_snap_missing",
-          tip: "Нет снимка месяца в D1; Sheets-чтение выключено (finish-only).",
-          cutover: true,
-          fromD1: true,
-          fromGas: false,
-          sheetsFinishOnly: true,
-          action: "getStats",
-          monthKey: monthKey
-        }
-      : { status: "error", message: "gas_proxy_failed", cutover: true, action: "getStats" };
   }
-
-  const snap = await getSnapRaw_(env, "getStats28");
-  const snapOk = snap && snap.status === "success" && (snap.fact || snap.bp || snap.month);
-  const snapAgeMs =
-    snap && snap.cachedAt ? Date.now() - Date.parse(String(snap.cachedAt)) : Number.POSITIVE_INFINITY;
-  const snapStale = snapAgeMs > 6 * 60 * 60 * 1000;
-
-  async function fetchLive_() {
-    const live = await gasProxy_("getStats", params || {}, env, { write: false });
-    if (live && live.status === "success") await stampStatsFormulaD1_(live, params, env);
-    if (live && live.status === "success" && env && env.DB) {
-      try {
-        const mk = String((live && live.monthKey) || "").trim();
-        await putSnap_(env, "getStats28", Object.assign({}, live, { cachedAt: new Date().toISOString() }));
-        if (/^\d{4}-\d{2}$/.test(mk)) {
-          await putSnap_(env, "getStats28:" + mk, Object.assign({}, live, { cachedAt: new Date().toISOString() }));
-        }
-      } catch (eS) {}
-    }
-    if (live && typeof live === "object") {
-      live.cutover = true;
-      live.fromGas = true;
-      live.sandbox = false;
-    }
-    return live;
+  if (/^\d{4}-\d{2}$/.test(monthKey) && (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to))) {
+    const bounds = statsMonthBoundsD1_(monthKey);
+    from = bounds.from;
+    to = bounds.to;
   }
-
-  if (snapOk) {
-    if (ctx && typeof ctx.waitUntil === "function") {
-      ctx.waitUntil(
-        (async function () {
-          try {
-            await fetchLive_();
-          } catch (eR) {}
-        })()
-      );
-    }
-    const out = Object.assign({}, snap);
-    out.cutover = true;
-    out.swr = true;
-    out.fromGas = false;
-    out.sandbox = false;
-    await stampStatsFormulaD1_(out, params, env);
-    return out;
+  const shell = {
+    status: "success",
+    monthKey: monthKey,
+    monthLabel: statsMonthLabelRuD1_(monthKey),
+    period: "month",
+    from: from,
+    to: to,
+    factCutoff: new Date().toISOString(),
+    fact: {},
+    month: {},
+    bp: {},
+    staff: [],
+    staffCost: 0,
+    formulaSource: "d1",
+    cutover: true,
+    fromD1: true,
+    fromGas: false,
+    sandbox: false,
+    action: "getStats"
+  };
+  let formula = null;
+  try {
+    formula = await buildStatsFormulaD1_(env, Object.assign({}, params, { month: monthKey, dateFrom: from, dateTo: to }), shell);
+  } catch (eF) {
+    formula = null;
   }
-
-  if (snapOk && snapStale) {
-    if (ctx && typeof ctx.waitUntil === "function") {
-      ctx.waitUntil(
-        (async function () {
-          try {
-            await fetchLive_();
-          } catch (eR) {}
-        })()
-      );
-    }
-    const outStale = Object.assign({}, snap);
-    outStale.cutover = true;
-    outStale.swr = true;
-    outStale.fromGas = false;
-    outStale.snapStale = true;
-    outStale.sandbox = false;
-    await stampStatsFormulaD1_(outStale, params, env);
-    return outStale;
-  }
-
-  const live = await fetchLive_();
-  if (live && live.status === "success") return live;
-  if (live && live.sheetsFinishOnly) {
+  if (!formula || formula.ok === false) {
     return {
       status: "error",
-      message: "stats_snap_missing",
-      tip: "Нет снимка getStats в D1; Sheets-чтение выключено (finish-only).",
+      message: "stats_d1_empty",
+      tip: "Не удалось собрать статистику из D1.",
       cutover: true,
       fromD1: true,
       fromGas: false,
-      sheetsFinishOnly: true,
-      action: "getStats"
+      action: "getStats",
+      monthKey: monthKey
     };
   }
-  return live || { status: "error", message: "gas_proxy_failed", cutover: true, action: "getStats" };
+  const parts = statsFormulaPartsD1_(formula);
+  formula.wageSplit = true;
+  formula.wageNote =
+    "ЗП из нарезки/сборки по дням и 4 BYN на каждую отвезено доставку курьеру. В себестоимость входит формула дня; в прибыль второй раз не входит.";
+  shell.formula = formula;
+  shell.fact = {
+    revenue: parts.revenue,
+    cost: parts.cost,
+    clean: parts.clean,
+    deliveries: formula.N,
+    raw: parts.S,
+    wage: statsKopeckD1_(parts.cost - parts.S - parts.pack)
+  };
+  shell.month = {
+    revenue: parts.revenue,
+    cost: parts.cost,
+    clean: parts.clean,
+    deliveries: formula.N
+  };
+  try {
+    shell.staff = await buildStatsStaffWagesD1_(env, monthKey);
+  } catch (eSt) {
+    shell.staff = [];
+  }
+  let staffCost = 0;
+  for (let i = 0; i < shell.staff.length; i++) staffCost += Number(shell.staff[i].wage) || 0;
+  shell.staffCost = statsKopeckD1_(staffCost);
+  shell.cachedAt = new Date().toISOString();
+  return shell;
+}
+
+/** GB-41: getStats только из D1 — без GAS и без stats_snap_missing. */
+async function cutoverGetStats_(params, env, ctx) {
+  const out = await buildStatsFromD1_(params || {}, env);
+  if (out && out.status === "success" && env && env.DB) {
+    try {
+      const mk = String(out.monthKey || "").trim();
+      const payload = Object.assign({}, out, { cachedAt: new Date().toISOString() });
+      if (/^\d{4}-\d{2}$/.test(mk)) {
+        await putSnap_(env, "getStats28:" + mk, payload);
+      }
+      await putSnap_(env, "getStats28", payload);
+    } catch (eSnap) {}
+  }
+  return out;
 }
 
 /** Универсальный D1+SWR для тяжёлых GAS-чтений. */

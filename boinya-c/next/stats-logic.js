@@ -138,6 +138,12 @@
     return !setup.rentEntered;
   }
 
+  /* GB-41: галочка «Без налога» / no_tax. */
+  function statsNoTaxActive_(setup) {
+    setup = setup || {};
+    return !!(setup.noTax || setup.no_tax);
+  }
+
   function statsClean_(turnover, cost) {
     return Math.round((Number(turnover) - Number(cost)) * 100) / 100;
   }
@@ -553,6 +559,7 @@
     statsProfitAfterAds_: statsProfitAfterAds_,
     statsNoRentActive_: statsNoRentActive_,
     statsNoRentCheckboxOn_: statsNoRentCheckboxOn_,
+    statsNoTaxActive_: statsNoTaxActive_,
     statsExpectedNumbers_: statsExpectedNumbers_,
     statsExpectedRows_: statsExpectedRows_,
     statsVisiblePartners_: statsVisiblePartners_,
