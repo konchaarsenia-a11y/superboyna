@@ -80,10 +80,19 @@
     var gaps = [];
     if (!resolveOrderType(client) && !String(client.segment || "").trim()) gaps.push("type");
     if (!String(client.address || "").trim()) gaps.push("address");
-    if (!String(client.phone || "").trim() && !/(\+?\d[\d\s()-]{6,})/.test(String(client.note || ""))) gaps.push("phone");
+    var ot = resolveOrderType(client);
+    // hot-fix #811: у партнёра телефон не gap (сегмент/source/partnerOrderId)
+    var partnerNoPhone =
+      ot === "partner" || !!String(client.partnerOrderId || "").trim();
+    if (
+      !partnerNoPhone &&
+      !String(client.phone || "").trim() &&
+      !/(\+?\d[\d\s()-]{6,})/.test(String(client.note || ""))
+    ) {
+      gaps.push("phone");
+    }
     var basketLen = (client.basket && client.basket.length) || Number(client.basketCount) || Number(client.orderCount) || 0;
     if (!basketLen) gaps.push("basket");
-    var ot = resolveOrderType(client);
     var segU = String(client.segment || "").toUpperCase();
     if ((ot === "bp" || segU === "БП" || segU === "BP") && !String(client.ppPartner || "").trim()) gaps.push("partner");
     return gaps;

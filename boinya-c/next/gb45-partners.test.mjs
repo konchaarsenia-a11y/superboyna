@@ -101,6 +101,11 @@ test("GB-45 п.8: submit/enqueue address + setSlot materialize + status sync", (
   assert.match(workerSrc, /partnerOrderAlreadyStored_\(env, o\)/);
   assert.match(workerSrc, /function partnerSyncOrdersRowStatus_/);
   assert.match(workerSrc, /function partnerPatchListDeferredStatus_/);
+  // hot-fix #811: note без po:<id>
+  const upsertFn = extractFn_(workerSrc, "partnerUpsertOrdersRowFromPartner_");
+  assert.doesNotMatch(upsertFn, /noteBits\.push\(["']po:/);
+  assert.doesNotMatch(upsertFn, /["']po:\s*["']\s*\+\s*poId/);
+  assert.match(upsertFn, /без po:<id> в note/);
   // п.5: in_transit тоже в listDeferred (внутри mutatePartnerD1_)
   const mutStart = workerSrc.indexOf("async function mutatePartnerD1_");
   const stStart = workerSrc.indexOf('if (/^partnerSetOrderStatus$/i.test(a))', mutStart);
@@ -324,6 +329,8 @@ test("GB-45 п.8 runtime: enqueue payload has address + setStatus patches deferr
   assert.equal(upserted[0].segment, "ПАРТНЁР");
   assert.equal(upserted[0].address, "Репина 4");
   assert.match(upserted[0].meta_json, /partnerOrderId/);
+  // hot-fix #811: note без технической приписки po:
+  assert.doesNotMatch(String(upserted[0].note || ""), /po:/);
 
   const transit = await sandbox.mutatePartnerD1_(
     "partnerSetOrderStatus",

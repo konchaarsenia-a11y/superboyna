@@ -2157,7 +2157,8 @@
       await sh().alert({ text: "Укажите адрес доставки" });
       return;
     }
-    if (!String(state.phone || "").trim()) {
+    // hot-fix #811: партнёрам телефон не обязателен (остальным — как было)
+    if (state.orderType !== "partner" && !String(state.phone || "").trim()) {
       folds.more = true;
       paint();
       await sh().alert({ text: "Укажите телефон" });
