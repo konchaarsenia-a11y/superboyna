@@ -9,6 +9,8 @@ on:
       - "boinya-c/proxy/partner-admin-role.test.mjs"
       - "boinya-c/proxy/partner-security.test.mjs"
       - "boinya-c/proxy/partner-maintenance.test.mjs"
+      - "boinya-c/proxy/partner-afk.test.mjs"
+      - "boinya-c/next/partner-afk.test.mjs"
       - "varka/app.html"
       - "Code.gs"
       - "scripts/check-next-undef.mjs"
@@ -25,6 +27,8 @@ on:
       - "boinya-c/proxy/partner-admin-role.test.mjs"
       - "boinya-c/proxy/partner-security.test.mjs"
       - "boinya-c/proxy/partner-maintenance.test.mjs"
+      - "boinya-c/proxy/partner-afk.test.mjs"
+      - "boinya-c/next/partner-afk.test.mjs"
       - "varka/app.html"
       - "Code.gs"
       - "scripts/check-next-undef.mjs"
@@ -72,7 +76,7 @@ jobs:
       - name: Sheets only on finishFullWeek
         run: node --test boinya-c/proxy/sheets-finish-only.test.mjs
       - name: partner personal reads need a Telegram signature
-        run: node --test boinya-c/proxy/partner-read-auth.test.mjs boinya-c/proxy/partner-admin-role.test.mjs boinya-c/proxy/partner-security.test.mjs boinya-c/proxy/partner-maintenance.test.mjs
+        run: node --test boinya-c/proxy/partner-read-auth.test.mjs boinya-c/proxy/partner-admin-role.test.mjs boinya-c/proxy/partner-security.test.mjs boinya-c/proxy/partner-maintenance.test.mjs boinya-c/proxy/partner-afk.test.mjs
       - name: address parts stay separate
         run: node --test boinya-c/next/addr-parts.test.mjs boinya-c/next/order-parity.test.mjs
       - name: partner orders stay on the month
@@ -83,6 +87,8 @@ jobs:
         run: node --test boinya-c/next/partner-cut-plan.test.mjs
       - name: partner soft-remove (Убрать)
         run: node --test boinya-c/next/partner-remove.test.mjs
+      - name: partner AFK tab and inactive points
+        run: node --test boinya-c/next/partner-afk.test.mjs
       - name: t602u pack (ceh/courier/moves/req/tg)
         run: node --test boinya-c/next/t602u-pack.test.mjs
       - name: calendar day clean matches stats

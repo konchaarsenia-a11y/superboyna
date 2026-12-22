@@ -1496,7 +1496,7 @@
       }
       if (!p) p = pointById_(id);
       if (!p) p = { id: id, networkId: DEMO_NETWORK, name: id, address: "" };
-      if (p && allow[p.id] && p.active !== false) out.push(p);
+      if (p && allow[p.id] && p.active !== false && p.afk !== true && p.afk !== "true" && p.afk !== 1) out.push(p); // partner-afk-h1
     });
     return dedupePartnerPoints_(out);
   }
@@ -1521,6 +1521,7 @@
   function isHiddenPartnerPoint_(p) {
     if (!p) return true;
     if (p.active === false) return true;
+    if (p.afk === true || p.afk === "true" || p.afk === 1 || p.afk === "1") return true; // partner-afk-h1
     var id = String(p.id || "");
     var nid = String(p.networkId || "");
     if (id === "pt_firedog_1" || nid === "net_firedog") return true;
@@ -1589,7 +1590,7 @@
       var title = displayPointName_(p).toLowerCase();
       var m = title.match(/маяковск/g);
       if (m && m.length >= 2) s -= 8;
-      if (p.active === false) s -= 5;
+      if (p.active === false || p.afk === true) s -= 5;
       return s;
     };
     return score(b) > score(a) ? b : a;
@@ -3552,6 +3553,7 @@
     if (Array.isArray(res.points) && res.points.length) {
       POINTS = res.points.filter(isProdPoint_).filter(function (p) {
         if (p.active === false) return false;
+        if (p.afk === true || p.afk === "true" || p.afk === 1 || p.afk === "1") return false; // partner-afk-h1
         if (onlyIds.length) return !!onlyMap[p.id];
         return true;
       }).map(function (p) {
@@ -3560,7 +3562,8 @@
           networkId: p.networkId,
           name: p.name,
           address: p.address || "",
-          active: p.active !== false
+          active: p.active !== false,
+          afk: p.afk === true
         };
         return normalizePointLabels_(row);
       });

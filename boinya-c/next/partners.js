@@ -25,23 +25,28 @@
   }
 
   function tabs() {
-    var labels = { orders: "Заказы", points: "Точки" };
+    var afkN = 0;
+    ((hub && hub.points) || []).forEach(function (p) {
+      if (L().partnerPointAfkVisible_ ? L().partnerPointAfkVisible_(p) : (p && p.afk)) afkN++;
+    });
+    var labels = { orders: "Заказы", points: "Точки", afk: "АФК" + (afkN ? (" " + afkN) : "") };
     var legacy = ["people", "nets", "notify", "bp"];
     function allowed(id) {
       if (!access || access.role === "owner") return true;
       if (ax().tabHas(access, "partnerHubScreen")) return true;
       if (ax().tabHas(access, "partnerHubScreen." + id)) return true;
+      if (id === "afk" && ax().tabHas(access, "partnerHubScreen.points")) return true;
       for (var i = 0; i < legacy.length; i++) {
         if (ax().tabHas(access, "partnerHubScreen." + legacy[i])) return true;
       }
       return false;
     }
     var list = [];
-    ["orders", "points"].forEach(function (id) {
+    ["orders", "points", "afk"].forEach(function (id) {
       if (allowed(id)) list.push({ id: id, label: labels[id] });
     });
     if (!list.length) {
-      list = [{ id: "orders", label: "Заказы" }, { id: "points", label: "Точки" }];
+      list = [{ id: "orders", label: "Заказы" }, { id: "points", label: "Точки" }, { id: "afk", label: labels.afk }];
     }
     return list;
   }
@@ -172,7 +177,7 @@
         '<button type="button" class="b-btn b-btn--sec b-btn--sm" data-act="ph-acc-edit" data-id="' + esc(a.id) + '">Править</button>' +
         '<button type="button" class="b-btn b-btn--sec b-btn--sm" data-act="ph-acc-x" data-id="' + esc(a.id) + '" data-user="' + esc(String(a.username || "").replace(/^@/, "")) + '" data-tid="' + esc(a.telegramId || "") + '">✕</button></div>';
     }).join("") : '<p class="b-note">Никого нет — «+ Выдать»</p>';
-    var checks = ((hub && hub.points) || []).filter(function (p) { return p && p.active !== false && !L().partnerPointHidden_(p); });
+    var checks = ((hub && hub.points) || []).filter(function (p) { return p && !L().partnerPointSoftGone_(p) && !L().partnerPointHidden_(p); });
     var box = checks.length ? checks.map(function (p) {
       var net = ((hub && hub.networks) || []).filter(function (n) { return n.id === p.networkId; })[0];
       var face = L().partnerPointFace_(p);
@@ -204,6 +209,21 @@
     });
   }
 
+  /* partner-afk-h1: на вкладке АФК показываем и отозванные доступы */
+  function accessOnPointAll_(pid) {
+    return ((hub && hub.access) || []).filter(function (a) {
+      if (!a) return false;
+      if (String(a.role || "").toLowerCase() === "owner") return false;
+      return (a.pointIds || []).indexOf(pid) >= 0;
+    });
+  }
+
+  function accessWho_(a) {
+    if (!a) return "";
+    if (a.username) return "@" + String(a.username).replace(/^@/, "");
+    return a.name || a.telegramId || a.id || "";
+  }
+
   /* partner-remove-h1: убрать/добавить — только owner/manager (как у добавления) */
   function canManagePartners() {
     if (!access) return true;
@@ -226,13 +246,44 @@
         "<b>" + esc(face.name) + "</b>" +
         '<div class="b-note">' + esc((net && net.name) || "") + (face.address ? (", " + esc(face.address)) : "") + "</div></button>" +
         (manage
-          ? '<button type="button" class="b-btn b-btn--sec b-btn--sm" data-act="ph-pt-del" data-id="' + esc(p.id) + '" data-name="' + esc(face.name || p.name || "") + '">Убрать</button>'
+          ? '<button type="button" class="b-btn b-btn--sec b-btn--sm" data-act="ph-pt-afk" data-id="' + esc(p.id) + '">В АФК</button>' +
+            '<button type="button" class="b-btn b-btn--sec b-btn--sm" data-act="ph-pt-del" data-id="' + esc(p.id) + '" data-name="' + esc(face.name || p.name || "") + '">Убрать</button>'
           : "") +
         "</div>";
     }).join("") : '<p class="b-note">Нет точек</p>';
     return '<div class="nx-cut-head" style="justify-content:space-between"><p class="b-note" style="margin:0">Точки</p>' +
       (manage ? '<button type="button" class="b-btn b-btn--sec b-btn--sm" data-act="ph-pt-new">+ Точка</button>' : "") +
       "</div>" + list;
+  }
+
+  function paintAfkList() {
+    // partner-afk-h1: отдельный лист неактивных / приостановленных точек
+    var pts = ((hub && hub.points) || []).filter(function (p) {
+      return L().partnerPointAfkVisible_ ? L().partnerPointAfkVisible_(p) : !!(p && p.afk);
+    });
+    var nets = (hub && hub.networks) || [];
+    var manage = canManagePartners();
+    var list = pts.length ? pts.map(function (p) {
+      var face = L().partnerPointFace_(p);
+      var net = nets.filter(function (n) { return n.id === p.networkId; })[0];
+      var acc = accessOnPointAll_(p.id);
+      var accLab = acc.length ? acc.map(function (a) {
+        var st = String(a.status || "active").toLowerCase();
+        return accessWho_(a) + (st === "revoked" || a.active === false ? " (отозван)" : "");
+      }).join(", ") : "доступа нет";
+      var consent = L().partnerConsentRu_ ? L().partnerConsentRu_(p.paidConsent) : String(p.paidConsent || "pending");
+      return '<div class="nx-line" style="align-items:flex-start">' +
+        '<button type="button" class="b-grow" data-act="ph-pt-open" data-id="' + esc(p.id) + '" style="text-align:left;background:transparent;border:0;color:inherit;padding:8px 0">' +
+        "<b>" + esc(face.name) + "</b>" +
+        '<div class="b-note">' + esc((net && net.name) || "") + (face.address ? (", " + esc(face.address)) : "") + "</div>" +
+        '<div class="b-note">АФК · ' + esc(consent) + "</div>" +
+        '<div class="b-note">' + esc(accLab) + "</div></button>" +
+        (manage
+          ? '<button type="button" class="b-btn b-btn--sec b-btn--sm" data-act="ph-pt-unafk" data-id="' + esc(p.id) + '">Вернуть из АФК</button>'
+          : "") +
+        "</div>";
+    }).join("") : '<p class="b-note">В АФК пока никого нет</p>';
+    return '<p class="b-note" style="margin:0 0 8px">Неактивные и приостановленные точки. В общем списке их нет.</p>' + list;
   }
 
   function paintPointCard() {
@@ -243,7 +294,7 @@
     var owner = p ? (accessOnPoint(p.id, "partner")[0] || null) : null;
     var staff = p ? accessOnPoint(p.id, "staff") : [];
     var consent = String((p && p.paidConsent) || "pending");
-    var inactive = !!(p && p.active === false);
+    var inactive = !!(p && (p.active === false || (L().partnerPointIsAfk_ && L().partnerPointIsAfk_(p))));
     var staffHtml = staff.length ? staff.map(function (a) {
       var who = a.username ? ("@" + String(a.username).replace(/^@/, "")) : (a.name || a.telegramId || a.id);
       return '<div class="nx-line"><div class="b-grow"><b>' + esc(who) + "</b>" +
@@ -277,7 +328,8 @@
       '<div class="nx-actions" style="margin-top:12px">' +
         (canManagePartners() ? '<button type="button" class="b-btn b-btn--main" data-act="ph-card-save">Сохранить</button>' : "") +
         // partner-remove-h1: Убрать = soft-delete; Вернуть только для inactive (если открыли архив)
-        (canManagePartners() && p && inactive ? '<button type="button" class="b-btn b-btn--sec" data-act="ph-pt-back" data-id="' + esc(p.id) + '">Вернуть</button>' : "") +
+        (canManagePartners() && p && inactive ? '<button type="button" class="b-btn b-btn--sec" data-act="ph-pt-unafk" data-id="' + esc(p.id) + '">Вернуть из АФК</button>' : "") +
+        (canManagePartners() && p && !inactive ? '<button type="button" class="b-btn b-btn--sec" data-act="ph-pt-afk" data-id="' + esc(p.id) + '">В АФК</button>' : "") +
         (canManagePartners() && p && !inactive ? '<button type="button" class="b-btn b-btn--sec" data-act="ph-pt-del" data-id="' + esc(p.id) + '" data-name="' + esc(face.name || p.name || "") + '">Убрать</button>' : "") +
       "</div>";
   }
@@ -358,6 +410,8 @@
     var inner = "";
     if (tab === "points") {
       inner = cardId ? paintPointCard() : paintPointList();
+    } else if (tab === "afk") {
+      inner = cardId ? paintPointCard() : paintAfkList();
     } else {
       var fresh = 0;
       suggests.forEach(function (it) { if (it && String(it.status || "") === "новое") fresh++; });
@@ -471,7 +525,15 @@
       name: name,
       address: address,
       paidConsent: fieldVal("phCardConsent") || "pending",
-      active: "yes",
+      active: (function () {
+        var cur = pointById(fieldVal("phCardId"));
+        if (cur && L().partnerPointIsAfk_ && L().partnerPointIsAfk_(cur)) return "no";
+        return "yes";
+      })(),
+      afk: (function () {
+        var cur = pointById(fieldVal("phCardId"));
+        return cur && L().partnerPointIsAfk_ && L().partnerPointIsAfk_(cur) ? "yes" : "no";
+      })(),
       _: String(Date.now())
     }, { timeoutMs: 20000, cacheTtlMs: 0 });
     if (!pointRes || pointRes.status !== "success") {
@@ -676,14 +738,14 @@
 
   function setTab(next) {
     tab = next;
-    if (tab !== "points") cardId = "";
+    if (tab !== "points" && tab !== "afk") cardId = "";
     paintChrome();
     if (tab === "orders") {
       loadOrders({ soft: true });
       loadSuggest({ soft: true });
       loadRequests({});
     }
-    if (tab === "points") loadHub({ soft: true });
+    if (tab === "points" || tab === "afk") loadHub({ soft: true });
   }
 
   function showForm(id, on) {
@@ -903,12 +965,93 @@
       name: p.name || "",
       address: p.address || "",
       active: "yes",
+      afk: "no",
       _: String(Date.now())
     }, { timeoutMs: 20000, cacheTtlMs: 0 });
     if (!res || res.status !== "success") { sh().toast((res && res.message) || "Не вернулось — Deploy?"); return; }
     sh().toast("Точка возвращена");
     hub = null;
     await loadHub({ force: 1 });
+  }
+
+  async function movePointAfk(id) {
+    // partner-afk-h1: afk:true + active:false; при открытом доступе спрашиваем отзыв
+    if (!canManagePartners()) { sh().toast("Нужны права владельца или менеджера"); return; }
+    var p = pointById(id);
+    if (!p) return;
+    var face = L().partnerPointFace_(p);
+    var openAcc = accessOnPoint(p.id, "partner").concat(accessOnPoint(p.id, "staff"));
+    var text = L().partnerAfkConfirmText_
+      ? L().partnerAfkConfirmText_(face.name || p.name || id, openAcc.length)
+      : ("Перенести «" + (face.name || id) + "» в АФК?");
+    var ok = await sh().confirm({ title: "АФК", text: text, ok: openAcc.length ? "В АФК и отозвать" : "В АФК" });
+    if (!ok) return;
+    var res = await api().apiGet({
+      action: "partnerSavePoint",
+      telegramId: tid(),
+      id: p.id,
+      networkId: p.networkId || "",
+      name: p.name || "",
+      address: p.address || "",
+      active: "no",
+      afk: "yes",
+      _: String(Date.now())
+    }, { timeoutMs: 20000, cacheTtlMs: 0 });
+    if (!res || res.status !== "success") { sh().toast((res && res.message) || "Не перенеслось"); return; }
+    if (openAcc.length) {
+      for (var i = 0; i < openAcc.length; i++) {
+        var a = openAcc[i];
+        var ids = (a.pointIds || []).filter(function (pid) { return String(pid) !== String(p.id); });
+        try {
+          if (!ids.length) {
+            await api().apiGet({
+              action: "partnerRevokeAccess",
+              telegramId: tid(),
+              id: a.id || "",
+              username: String(a.username || "").replace(/^@/, ""),
+              targetTelegramId: a.telegramId || "",
+              _: String(Date.now())
+            }, { timeoutMs: 15000, cacheTtlMs: 0 });
+          } else {
+            await api().apiGet({
+              action: "partnerSaveAccess",
+              telegramId: tid(),
+              id: a.id || "",
+              username: String(a.username || "").replace(/^@/, ""),
+              targetTelegramId: a.telegramId || "",
+              name: a.name || "",
+              networkId: a.networkId || p.networkId || "",
+              pointIds: JSON.stringify(ids),
+              role: a.role || "partner",
+              status: a.status || "active",
+              _: String(Date.now())
+            }, { timeoutMs: 15000, cacheTtlMs: 0 });
+          }
+        } catch (eRev) {}
+      }
+    }
+    sh().toast("Точка в АФК");
+    cardId = "";
+    tab = "afk";
+    hub = null;
+    await loadHub({ force: 1 });
+    paintChrome();
+  }
+
+  async function restorePointFromAfk(id) {
+    if (!canManagePartners()) { sh().toast("Нужны права владельца или менеджера"); return; }
+    var p = pointById(id);
+    if (!p) return;
+    var face = L().partnerPointFace_(p);
+    var ok = await sh().confirm({
+      title: "АФК",
+      text: "Вернуть точку «" + (face.name || p.name || id) + "» в активный список?",
+      ok: "Вернуть"
+    });
+    if (!ok) return;
+    await restorePoint(id);
+    tab = "points";
+    paintChrome();
   }
 
   async function saveNotify() {
@@ -1056,6 +1199,8 @@
     }
     if (act === "ph-pt-del") { deletePoint(node.getAttribute("data-id")); return true; }
     if (act === "ph-pt-back") { restorePoint(node.getAttribute("data-id")); return true; }
+    if (act === "ph-pt-afk") { movePointAfk(node.getAttribute("data-id")); return true; }
+    if (act === "ph-pt-unafk") { restorePointFromAfk(node.getAttribute("data-id")); return true; }
     if (act === "ph-net-toggle") { showForm("phNetForm", document.getElementById("phNetForm").hidden); return true; }
     if (act === "ph-net-cancel") { showForm("phNetForm", false); return true; }
     if (act === "ph-net-save") { saveNet(); return true; }

@@ -396,6 +396,11 @@ function makeOrderSandbox() {
       extractFn_(workerSrc, "partnerMinTreatReject_"),
       extractFn_(workerSrc, "partnerAccessStatus_"),
       extractFn_(workerSrc, "partnerMoney_"),
+      extractFn_(workerSrc, "partnerFlagOn_"),
+      extractFn_(workerSrc, "partnerFlagOff_"),
+      extractFn_(workerSrc, "partnerPointIsAfk_"),
+      extractFn_(workerSrc, "partnerPointInactive_"),
+      extractFn_(workerSrc, "partnerInactivePointIds_"),
       extractFn_(workerSrc, "partnerEnqueueDeferredD1Worker_"),
       extractFn_(workerSrc, "partnerAlertDeferredFail_"),
       extractFn_(workerSrc, "mutatePartnerD1_")
