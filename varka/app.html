@@ -815,7 +815,7 @@
 
   <script>
 (function () {
-  var APP_VER = "3.3.69"; // maintenance-mode 2026-12-22
+  var APP_VER = "3.3.70"; // partner-sec: owner только из partnerGetMe
   // Бойня C (Worker+D1) — тот же бэкенд, что конвейер. Не сырой GAS /exec.
   var VARKA_WEBHOOK_URL = "https://boinya-c.konchaarsenia.workers.dev";
   var SESSION_KEY = "gb_partner_session_v12";
@@ -823,13 +823,13 @@
   /** Single-point прогон выкл. (V24) — точки с API / Partner_Access. */
   var LIVE_TEST_ENABLED_ = false;
   var LIVE_TEST_USER_ = "one_more_person_228";
-  var LIVE_TEST_TID_ = "827494606";
+  var LIVE_TEST_TID_ = ""; // partner-sec: id владельца не храним в мини-аппе
   /** Allowlist локи для проверки. Пустой — чип «Лока» никому. */
   var INSPECT_LOCA_USERS_ = [];
   var INSPECT_LOCA_TIDS_ = [];
-  /** Кабинет владельца: helper 827494606 и Арсений 650923866. Список — запасной, если partnerGetMe не прислал флаги. */
-  var CANON_OWNER_TIDS_ = ["827494606", "650923866"];
-  var CANON_OWNER_USERS_ = ["one_more_person_228"];
+  /** Кабинет владельца: только флаги подписанного partnerGetMe, без списка id. */
+  var CANON_OWNER_TIDS_ = [];
+  var CANON_OWNER_USERS_ = [];
   var INSPECT_LOCA_KEY = "gb_inspect_loca_v1";
   var LIVE_TEST_IDX_ = 16;
   var LIVE_TEST_QUEUE_ = [
@@ -1143,18 +1143,9 @@
   }
 
   function isCanonOwnerUser_(u, acc) {
-    u = u || (typeof user === "function" ? user() : {});
+    // partner-sec: режим владельца только по флагам подписанного partnerGetMe.
     acc = acc || {};
-    if (serverOwnerFlag_(acc)) return true;
-    var role = String(acc.role || "");
-    if (role === "partner" || role === "staff") return false;
-    if (acc.isStaff === true && !acc.ownerMode && !acc.isOwner) return false;
-    if (acc.isPartner === true && !acc.ownerMode && !acc.isOwner) return false;
-    var uname = normUser_((u && u.username) || (acc && acc.username) || DEMO_USERNAME || "");
-    var tid = String((u && u.telegramId) || (acc && acc.telegramId) || DEMO_TELEGRAM_ID_ || "").trim();
-    if (tid && CANON_OWNER_TIDS_.indexOf(tid) >= 0) return true;
-    if (uname && CANON_OWNER_USERS_.indexOf(uname) >= 0) return true;
-    return false;
+    return serverOwnerFlag_(acc);
   }
 
   /** Owner-UI: флаг partnerGetMe (initData на сервере), список tid — запасной. */
@@ -1166,11 +1157,8 @@
   }
 
   function isOwnerIdentityRow_(row) {
+    // partner-sec: владельца в списке доступов узнаём по роли/имени из ответа сервера, не по хардкоду id.
     if (!row) return false;
-    var tid = String(row.telegramId || row.id || "").trim();
-    var uname = normUser_(row.username);
-    if (tid && CANON_OWNER_TIDS_.indexOf(tid) >= 0) return true;
-    if (uname && CANON_OWNER_USERS_.indexOf(uname) >= 0) return true;
     if (String(row.role || "").toLowerCase() === "owner") return true;
     var name = String(row.name || "").trim();
     if (name === "Владелец Good Boy" || /^владелец\b/i.test(name)) return true;
@@ -3104,6 +3092,7 @@
       basket: JSON.stringify(basket),
       note: orderNote,
       orderNote: orderNote,
+      clientRequestId: "vr_" + Date.now().toString(36) + "_" + Math.floor(Math.random() * 1e6).toString(36), // partner-sec: дедуп повтора
       _: String(Date.now())
     };
     submitBusy_ = true;

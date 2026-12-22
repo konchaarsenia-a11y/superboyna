@@ -192,7 +192,7 @@ const DAY_SHORT = {
  * (вход с компьютера в обычном браузере). tid берём ТОЛЬКО из проверенной подписи.
  * Роль/вкладки — из D1 (access:<tid> / listAccess), холодно — GAS getMyAccess.
  * Escape hatch (без редеплоя кода): env AUTH_ENFORCE=0 → legacy (telegramId из параметров).
- * Owner-ids: env OWNER_TELEGRAM_IDS (wrangler [vars]) — Арсений 650923866.
+ * Owner-ids: env OWNER_TELEGRAM_IDS (wrangler [vars]), без хардкода в коде.
  * Desktop: startDesktopAuth / pollDesktopAuth. Виджет — hash Login Widget; deep-link gbi_ —
  * тот же /start, что у натива, Worker подписывает сессию тем же bot token.
  */
@@ -237,7 +237,8 @@ AUTH_ROLE_PRESETS.all = AUTH_ALL_TABS.filter(function (t) {
 const AUTH_ALLOWED_ROLES = [
   "owner", "manager", "all", "cutter", "courier", "logistics", "partner", "pending", "denied", "none"
 ];
-const AUTH_DEFAULT_OWNER_IDS = ["650923866"];
+// partner-sec: owner ids только из env.OWNER_TELEGRAM_IDS, без хардкода в публичном коде.
+const AUTH_DEFAULT_OWNER_IDS = [];
 
 function authNormRole_(role) {
   const r = String(role || "").toLowerCase().trim();
@@ -328,7 +329,7 @@ function authEffectiveTabs_(role, customTabs) {
 function authOwnerIds_(env) {
   const raw = String((env && env.OWNER_TELEGRAM_IDS) || "").trim();
   const ids = raw ? raw.split(/[,;\s]+/).map(function (s) { return s.trim(); }).filter(Boolean) : [];
-  AUTH_DEFAULT_OWNER_IDS.forEach(function (d) { if (ids.indexOf(d) < 0) ids.push(d); });
+  AUTH_DEFAULT_OWNER_IDS.forEach(function (d) { if (d && ids.indexOf(d) < 0) ids.push(d); });
   return ids;
 }
 
@@ -1250,7 +1251,7 @@ const PARTNER_MAINT_MSG_ = "Ведутся технические работы";
 const PARTNER_MAINT_HANDLE_ = "@one_more_person_228";
 const PARTNER_MAINT_URL_ = "https://t.me/one_more_person_228";
 const PARTNER_MAINT_IMAGE_ = "https://konchaarsenia-a11y.github.io/superboyna/varka/assets/maintenance.jpg";
-const PARTNER_MAINT_OWNER_TIDS_ = ["650923866", "827494606"];
+// partner-sec: владельцы техработ — OWNER_TELEGRAM_IDS / PARTNER_OWNER_TIDS / роль owner в D1.
 
 function partnerMaintenanceFlag_(raw) {
   // maintenance-mode 2026-12-22
@@ -1297,9 +1298,25 @@ function partnerMaintenancePayload_(flag) {
   };
 }
 
-function partnerMaintenanceOwnerTid_(tid) {
+function partnerMaintenanceOwnerTid_(tid, env) {
   // maintenance-mode 2026-12-22
-  return PARTNER_MAINT_OWNER_TIDS_.indexOf(String(tid || "").trim()) >= 0;
+  // partner-sec: без хардкода id; env + канон-owner партнёрки из PARTNER_OWNER_TIDS.
+  const id = String(tid || "").trim();
+  if (!id) return false;
+  if (authOwnerIds_(env).indexOf(id) >= 0) return true;
+  const canon = typeof PARTNER_CANON_OWNER_TIDS !== "undefined" ? PARTNER_CANON_OWNER_TIDS : [];
+  return canon.indexOf(id) >= 0;
+}
+
+async function partnerMaintenanceOwnerOk_(tid, env) {
+  // partner-sec: D1-роль owner тоже пускает в техработы, если env-список пуст.
+  if (partnerMaintenanceOwnerTid_(tid, env)) return true;
+  try {
+    const looked = await authLookupRole_(tid, env);
+    return String((looked && looked.role) || "").toLowerCase() === "owner";
+  } catch (eOwn) {
+    return false;
+  }
 }
 
 async function partnerMaintenanceSignedOwner_(params, env) {
@@ -1319,7 +1336,7 @@ async function partnerMaintenanceSignedOwner_(params, env) {
     v = null;
   }
   if (!(v && v.ok && v.user && v.user.id != null)) return false;
-  return partnerMaintenanceOwnerTid_(v.user.id);
+  return partnerMaintenanceOwnerOk_(v.user.id, env);
 }
 
 function partnerMaintenanceBotCaption_(flag) {
@@ -1366,7 +1383,7 @@ async function partnerMaintenanceBotBlock_(update, env) {
   }
   if (!relevant) return null;
   const tid = String((from && from.id) || "").trim();
-  if (flag.allowOwners !== false && partnerMaintenanceOwnerTid_(tid)) return null;
+  if (flag.allowOwners !== false && (await partnerMaintenanceOwnerOk_(tid, env))) return null;
   return { chatId: chatId, callbackId: callbackId, flag: flag };
 }
 /* =================== /AUTH =================== */
@@ -1490,7 +1507,8 @@ async function notifyDmProbeOnce_(env) {
   if (!claimed) return;
   let ok = false;
   try {
-    const sent = await telegramSendTextWorker_(env, "650923866", "проверка канала", null);
+    const probeTid = authOwnerIds_(env)[0] || "";
+    const sent = probeTid ? await telegramSendTextWorker_(env, probeTid, "проверка канала", null) : { ok: false };
     ok = !!(sent && sent.ok);
   } catch (eSend) {
     ok = false;
@@ -1896,15 +1914,51 @@ function isWriteAction_(a) {
 
 /** Флаги из env для функций без env-аргумента (env постоянен в isolate). */
 let _authEnforceFlag = true;
+let _ownerTelegramIdsCsv = ""; // partner-sec: снимок env.OWNER_TELEGRAM_IDS для функций без env
 function authApplyEnvConfig_(env) {
   _authEnforceFlag = authEnforced_(env);
-  const tids = String((env && env.PARTNER_OWNER_TIDS) || "827494606").split(/[,;\s]+/).map(function (x) { return x.trim(); }).filter(Boolean);
-  const users = String((env && env.PARTNER_OWNER_USERNAMES) || "one_more_person_228").split(/[,;\s]+/)
+  _ownerTelegramIdsCsv = String((env && env.OWNER_TELEGRAM_IDS) || "");
+  // partner-sec: канон-owner только из env, без запасного id в коде.
+  const tids = String((env && env.PARTNER_OWNER_TIDS) || "").split(/[,;\s]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+  const users = String((env && env.PARTNER_OWNER_USERNAMES) || "").split(/[,;\s]+/)
     .map(function (x) { return x.trim().replace(/^@/, "").toLowerCase(); }).filter(Boolean);
   PARTNER_CANON_OWNER_TIDS.length = 0;
   tids.forEach(function (t) { PARTNER_CANON_OWNER_TIDS.push(t); });
   PARTNER_CANON_OWNER_USERS.length = 0;
   users.forEach(function (u) { PARTNER_CANON_OWNER_USERS.push(u); });
+}
+
+function partnerNeedsVerifiedAuth_(a) {
+  // partner-sec: все partner* кроме публичного расчёта цены.
+  const s = String(a || "");
+  if (!/^partner/i.test(s)) return false;
+  if (/^partnerCalcPrice$/i.test(s)) return false;
+  return true;
+}
+
+function partnerIsAdminWrite_(a) {
+  // partner-sec: админские мутации хаба Партнёры / очереди заявок.
+  return /^(partnerWipeOrderHistories|partnerSaveNetwork|partnerSavePoint|partnerDeletePoint|partnerSetPointConsent|partnerSaveAccess|partnerRevokeAccess|partnerSetNotifyRecipients|partnerSetOrderStatus|partnerSetOrderSlot|partnerMigrateVarkaConsent|partnerVarkaBroadcast|partnerSeedDefaults|partnerSetSuggestionStatus)$/i.test(
+    String(a || "")
+  );
+}
+
+async function partnerAdminWriteOk_(actor, action, env) {
+  // partner-sec: owner all / сотрудник с вкладкой Партнёры; слот и статус ещё из Задач (deferredScreen).
+  let scope = null;
+  try {
+    scope = await partnerAdminReadScope_(actor, { telegramId: actor && actor.tid, username: actor && actor.username }, env);
+  } catch (eSc) {
+    scope = { level: "deny", pointIds: [] };
+  }
+  if (scope && scope.level === "all") return true;
+  if (/^(partnerSetOrderStatus|partnerSetOrderSlot)$/i.test(String(action || ""))) {
+    const role = String((actor && actor.role) || "").toLowerCase();
+    if (role === "owner") return true;
+    const tabs = actor && Array.isArray(actor.tabs) ? actor.tabs : [];
+    if (authHasTab_(tabs, "partnerHubScreen") || authHasTab_(tabs, "deferredScreen")) return true;
+  }
+  return false;
 }
 
 const AUTH_COST_ACTIONS_RE = /^(calcPrice|calcPpFact|getPpFactCost|getPpOrderSuggest|migratePpToRaw26Scheme)$/i;
@@ -2004,6 +2058,37 @@ async function handleAction_(action, params, env, url, ctx, request) {
       if (!keepTargetUser && actor.user.username) params.username = String(actor.user.username);
     } else if (actor.enforce) {
       params._unverified = "1";
+    }
+    // partner-sec: запись и закрытые чтения partner* — только проверенная подпись
+    // (initData / tgLogin / desktopSession). Сырые telegramId и ник из тела не берём.
+    // partnerCalcPrice остаётся публичным. X-Varka-Admin-Key — только два сервисных action.
+    if (/^partner/i.test(a) && partnerNeedsVerifiedAuth_(a) && !varkaServiceAuth) {
+      if (!actor.verified || !actor.user || actor.user.id == null) {
+        return {
+          status: "error",
+          message: "auth_required",
+          action: a,
+          reason: (actor && actor.reason) || "no_init_data"
+        };
+      }
+      params.telegramId = String(actor.user.id);
+      const signedUserW = actor.user.username ? String(actor.user.username) : "";
+      params.actorUsername = signedUserW;
+      const keepTargetUserW = /^(partnerSaveAccess|partnerRevokeAccess)$/i.test(a);
+      if (!keepTargetUserW) params.username = signedUserW;
+      delete params._unverified;
+      params._authVerified = "1";
+      if (partnerIsAdminWrite_(a)) {
+        let writeOk = false;
+        try {
+          writeOk = await partnerAdminWriteOk_(actor, a, env);
+        } catch (eWr) {
+          writeOk = false;
+        }
+        if (!writeOk) {
+          return { status: "error", message: "forbidden", action: a };
+        }
+      }
     }
     // partner-pii-read: профиль, свои заказы, справочник и предложения — только с проверенной
     // подписью (initData HMAC, как у записи; админка Бойни с компьютера — tgLogin/desktop).
@@ -11012,7 +11097,7 @@ async function undeleteWeekFromSheet_(params, env) {
  * Owner one-shot: тонкий D1-перенос (park после timeout) — дописать address/phone/note/matchKey
  * из deleted orders и склеить xfer_* ↔ GAS df_* через payload.sheetId.
  * Не ставит клиента на день (нет newDate). Flamant: id=xfer_1789480933123 sheetId=df_20260915170220_324943
- * Хаб: healStuckTransfers?confirm=1&telegramId=650923866&clients=Flamantgracieux&id=xfer_…&sheetId=df_…
+ * Хаб: healStuckTransfers?confirm=1&telegramId=<OWNER_TELEGRAM_IDS>&clients=Flamantgracieux&id=xfer_…&sheetId=df_…
  */
 async function healStuckTransfers_(params, env) {
   if (!env || !env.DB) return { status: "error", message: "no_d1", action: "healStuckTransfers" };
@@ -11021,13 +11106,13 @@ async function healStuckTransfers_(params, env) {
   try {
     ownerOk = await actorIsOwnerRetail_(params, env);
   } catch (eOwn) {}
-  if (!ownerOk && (tid === "650923866" || tid === PARTNER_ARSENIY_TID)) ownerOk = true;
+  if (!ownerOk && tid && authOwnerIds_(env).indexOf(tid) >= 0) ownerOk = true;
   if (!ownerOk) {
     return {
       status: "error",
       message: "owner_only",
       action: "healStuckTransfers",
-      tip: "Только владелец. confirm=1&telegramId=650923866&clients=Flamantgracieux"
+      tip: "Только владелец. confirm=1 и telegramId из OWNER_TELEGRAM_IDS"
     };
   }
   if (
@@ -19891,18 +19976,18 @@ async function cutoverSwrGas_(action, params, env, ctx, opts) {
 
 /** @arseniyhotko — override Варки снят (V17). Доступ только из Partner_Access. */
 const PARTNER_ARSENIY_USER = "arseniyhotko";
-const PARTNER_ARSENIY_TID = "650923866";
+const PARTNER_ARSENIY_TID = ""; // partner-sec: id владельца Бойни только из OWNER_TELEGRAM_IDS
 const PARTNER_ARSENIY_NET = { id: "net_varka", name: "Varka", logo: "assets/varka-logo.png" };
 const PARTNER_ARSENIY_POINTS = [];
-/** Канон-owner партнёрки (кабинет со всеми активными точками, включая Varka). Arseniy 650923866 — staff, не owner. */
+/** Канон-owner партнёрки (кабинет со всеми активными точками, включая Varka). Владелец Бойни — staff, не owner. */
 // roles-audit: реальные значения — env PARTNER_OWNER_TIDS / PARTNER_OWNER_USERNAMES (authApplyEnvConfig_)
-const PARTNER_CANON_OWNER_TIDS = ["827494606"];
-const PARTNER_CANON_OWNER_USERS = ["one_more_person_228"];
+const PARTNER_CANON_OWNER_TIDS = []; // partner-sec: заполняется из env.PARTNER_OWNER_TIDS
+const PARTNER_CANON_OWNER_USERS = []; // partner-sec: заполняется из env.PARTNER_OWNER_USERNAMES
 
 /** Живой прогон @one_more_person_228. owner-all кроме exclude — не применяется к canon-owner. */
 const PARTNER_LIVE_TEST_ENABLED = false;
 const PARTNER_LIVE_TEST_USER = "one_more_person_228";
-const PARTNER_LIVE_TEST_TID = "827494606";
+const PARTNER_LIVE_TEST_TID = ""; // partner-sec: live-test выкл., id не держим в публичном коде
 const PARTNER_LIVE_TEST_IDX = 16;
 /** Непустой = getMe scoped на эти точки (не owner-all). Пустой + EXCLUDE_NETS = all-except. */
 const PARTNER_MANUAL_ACCESS_POINTS = [];
@@ -20158,6 +20243,127 @@ function partnerMinTreatReject_(basket) {
   return null;
 }
 
+/** partner-sec: лимиты корзины, согласованные с varka/app.html (пресеты 50 г, NFC ≤ 2). */
+const PARTNER_BASKET_MAX_LINES_ = 20;
+const PARTNER_TREAT_STEP_G_ = 50;
+const PARTNER_TREAT_MAX_G_ = 2000;
+const PARTNER_TREAT_TOTAL_MAX_G_ = 10000;
+const PARTNER_BOINYA_GRAM_STEP_ = 5;
+const PARTNER_COUPON_MAX_ = 500;
+const PARTNER_ORDER_DEDUP_MS_ = 60000;
+
+function partnerBasketParse_(raw) {
+  let basket = raw;
+  if (typeof basket === "string") {
+    try { basket = JSON.parse(basket); } catch (eP) { basket = []; }
+  }
+  return Array.isArray(basket) ? basket : [];
+}
+
+function partnerLineQtyRaw_(line) {
+  if (!line || typeof line !== "object") return null;
+  if (line.qty != null && line.qty !== "") return line.qty;
+  if (line.val != null && line.val !== "") return line.val;
+  if (line.value != null && line.value !== "") return line.value;
+  return null;
+}
+
+function partnerLineKind_(line) {
+  const id = String((line && line.id) || "").trim();
+  if (id === "vr_c_nfc" || String((line && line.kind) || "").toLowerCase() === "nfc") return "nfc";
+  if (id === "vr_c_banner" || String((line && (line.name || line.main)) || "").toLowerCase().indexOf("баннер") >= 0) return "banner";
+  if (id === "vr_c_piece" || String((line && line.type) || "") === "coupon") return "coupon";
+  if (PARTNER_TREAT_PP_MAP_[id]) return "varka_treat";
+  if (partnerTreatMapForLine_(line)) return "boinya_treat";
+  return "other";
+}
+
+function partnerValidateBasket_(basket, opts) {
+  // partner-sec: конечное целое qty, шаг/мин, потолок позиции и заказа.
+  opts = opts || {};
+  const arr = partnerBasketParse_(basket);
+  if (arr.length > PARTNER_BASKET_MAX_LINES_) {
+    return { ok: false, status: "error", message: "basket_too_many_lines" };
+  }
+  const clean = [];
+  let treatTotal = 0;
+  for (let i = 0; i < arr.length; i++) {
+    const line = arr[i];
+    if (!line || typeof line !== "object") continue;
+    const raw = partnerLineQtyRaw_(line);
+    if (raw == null || raw === "") continue;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n !== Math.round(n) || n <= 0) {
+      return { ok: false, status: "error", message: "basket_bad_qty" };
+    }
+    const kind = partnerLineKind_(line);
+    if (kind === "nfc") {
+      if (n > 2) return { ok: false, status: "error", message: "nfc_max_2" };
+    } else if (kind === "banner") {
+      if (n !== 1) return { ok: false, status: "error", message: "basket_bad_qty" };
+    } else if (kind === "coupon") {
+      if (n > PARTNER_COUPON_MAX_) return { ok: false, status: "error", message: "basket_qty_limit" };
+    } else if (kind === "varka_treat") {
+      if (n < PARTNER_TREAT_STEP_G_ || n % PARTNER_TREAT_STEP_G_ !== 0 || n > PARTNER_TREAT_MAX_G_) {
+        return { ok: false, status: "error", message: n > PARTNER_TREAT_MAX_G_ ? "basket_qty_limit" : "basket_bad_step" };
+      }
+      treatTotal += n;
+    } else if (kind === "boinya_treat") {
+      // Бойня partnerCalcPrice: граммы с шагом 5, поле val/value.
+      if (n < PARTNER_BOINYA_GRAM_STEP_ || n % PARTNER_BOINYA_GRAM_STEP_ !== 0 || n > PARTNER_TREAT_MAX_G_) {
+        return { ok: false, status: "error", message: n > PARTNER_TREAT_MAX_G_ ? "basket_qty_limit" : "basket_bad_step" };
+      }
+      treatTotal += n;
+    } else if (n > PARTNER_TREAT_MAX_G_) {
+      return { ok: false, status: "error", message: "basket_qty_limit" };
+    }
+    const row = Object.assign({}, line);
+    row.qty = n;
+    clean.push(row);
+  }
+  if (treatTotal > PARTNER_TREAT_TOTAL_MAX_G_) {
+    return { ok: false, status: "error", message: "basket_qty_limit" };
+  }
+  if (opts.requireNonEmpty && !clean.length) {
+    return { ok: false, status: "error", message: "empty_basket" };
+  }
+  return { ok: true, basket: clean };
+}
+
+function partnerBasketFingerprint_(basket) {
+  const arr = partnerBasketParse_(basket);
+  const rows = [];
+  for (let i = 0; i < arr.length; i++) {
+    const line = arr[i] || {};
+    const raw = partnerLineQtyRaw_(line);
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) continue;
+    rows.push(String(line.id || line.name || line.main || "") + ":" + String(Math.round(n)));
+  }
+  rows.sort();
+  return rows.join("|");
+}
+
+function partnerFindRecentDupOrder_(orders, locationId, fingerprint, clientRequestId, nowMs) {
+  // partner-sec: повтор в окне ~60 с по clientRequestId или точке+составу.
+  const now = Number(nowMs) || Date.now();
+  const loc = String(locationId || "");
+  const req = String(clientRequestId || "").trim();
+  const fp = String(fingerprint || "");
+  const list = Array.isArray(orders) ? orders : [];
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    if (!o) continue;
+    const st = String(o.status || "").toLowerCase();
+    if (st === "cancelled" || st === "canceled") continue;
+    const created = Date.parse(String(o.createdAt || o.dateIso || "")) || 0;
+    if (created && now - created > PARTNER_ORDER_DEDUP_MS_) continue;
+    if (req && String(o.clientRequestId || "") === req) return o;
+    if (loc && String(o.locationId || "") === loc && fp && partnerBasketFingerprint_(o.basket) === fp) return o;
+  }
+  return null;
+}
+
 /**
  * Подмена только доставки. Товар, пакеты, фракции и потолок 0.92×R — из calcPricePpD1_.
  */
@@ -20292,7 +20498,7 @@ function partnerHydrateIdentityFromInitData_(params) {
   return next;
 }
 
-/** Настоящий owner партнёрки: helper 827494606. Arseniy — staff через Partner_Access. */
+/** Настоящий owner партнёрки: канон из PARTNER_OWNER_TIDS. Владелец Бойни — staff через Partner_Access. */
 function isPartnerCanonOwner_(params) {
   const u = partnerNormUserWorker_(params && params.username);
   const tid = String((params && params.telegramId) || "").trim();
@@ -20348,9 +20554,13 @@ function partnerCanWriteAccess_(params) {
   const actorTid = String((params && params.telegramId) || "").trim();
   const actorUser = partnerNormUserWorker_(params && params.actorUsername);
   if (isPartnerCanonOwner_({ telegramId: actorTid, username: actorUser })) return true;
-  if (actorTid && actorTid === PARTNER_ARSENIY_TID) return true;
+  // partner-sec: владелец Бойни — tid из OWNER_TELEGRAM_IDS (кэш env), не хардкод.
+  if (actorTid && typeof authOwnerIds_ === "function") {
+    const owners = authOwnerIds_({ OWNER_TELEGRAM_IDS: (typeof _ownerTelegramIdsCsv === "string" ? _ownerTelegramIdsCsv : "") });
+    if (owners.indexOf(actorTid) >= 0) return true;
+  }
   const role = String((params && params._actorRole) || "").toLowerCase();
-  if (role === "owner" || role === "manager") return true;
+  if (role === "owner" || role === "manager" || role === "all") return true;
   return false;
 }
 
@@ -24479,7 +24689,16 @@ async function handleCutover_(a, params, env, ctx) {
         }
       }
       if (!Array.isArray(basketQ)) basketQ = [];
-      const quote = await partnerQuoteTreatsByn_(basketQ, env, ctx);
+      // partner-sec: та же валидация корзины, что у partnerSubmitOrder.
+      const checkedQ = partnerValidateBasket_(basketQ, { requireNonEmpty: false });
+      if (!checkedQ.ok) {
+        return Object.assign({}, checkedQ, {
+          cutover: true,
+          fromD1: false,
+          action: "partnerCalcPrice"
+        });
+      }
+      const quote = await partnerQuoteTreatsByn_(checkedQ.basket, env, ctx);
       return Object.assign({}, quote, {
         cutover: true,
         fromD1: quote && quote.status === "success",
@@ -35082,8 +35301,8 @@ function varkaAdminKeyHeaderOk_(headerValue, env) {
 
 /** Доверенный путь Worker→GAS: канон-owner + _authVerified. gasProxy_ добавит _wk. */
 function stampVarkaAdminOwner_(params) {
-  const tid = (PARTNER_CANON_OWNER_TIDS && PARTNER_CANON_OWNER_TIDS[0]) || "827494606";
-  const user = (PARTNER_CANON_OWNER_USERS && PARTNER_CANON_OWNER_USERS[0]) || "one_more_person_228";
+  const tid = (PARTNER_CANON_OWNER_TIDS && PARTNER_CANON_OWNER_TIDS[0]) || "";
+  const user = (PARTNER_CANON_OWNER_USERS && PARTNER_CANON_OWNER_USERS[0]) || "";
   params.telegramId = tid;
   params.actorId = tid;
   params.username = user;
@@ -35898,7 +36117,7 @@ async function partnerAdminReadScope_(actor, params, env) {
     const n = String(u || "").replace(/^@/, "").trim().toLowerCase();
     if (n) canonU[n] = true;
   });
-  // 650923866 — OWNER_TELEGRAM_IDS, 827494606 — PARTNER_OWNER_TIDS. Оба видят все точки.
+  // OWNER_TELEGRAM_IDS и PARTNER_OWNER_TIDS. Оба видят все точки.
   if (ownerAll[tid] || (user && canonU[user])) return { level: "all", pointIds: [] };
 
   let role = String((actor && actor.role) || "").toLowerCase();
@@ -37167,7 +37386,7 @@ async function previewSeedPartnerRemove_(params, env) {
         role: "partner",
         status: "active",
         active: true,
-        telegramId: "650923866",
+        telegramId: authOwnerIds_(env)[0] || "",
         username: "arseny",
         name: "Arseniy",
         pointIds: points.map(function (p) {
@@ -37175,7 +37394,7 @@ async function previewSeedPartnerRemove_(params, env) {
         })
       }
     ],
-    notifyRecipients: [{ telegramId: "650923866", name: "Arseniy" }],
+    notifyRecipients: [{ telegramId: authOwnerIds_(env)[0] || "", name: "Arseniy" }],
     cachedAt: now,
     _d1TouchedAt: Date.now(),
     previewSeed: "partner-remove-h1"
@@ -37290,7 +37509,7 @@ async function previewMintInitData_(params, env) {
   }
   const token = getTelegramTokenWorker_(env);
   if (!token) return { status: "error", message: "no_token" };
-  const tid = String((params && params.telegramId) || authOwnerIds_(env)[0] || "650923866").trim();
+  const tid = String((params && params.telegramId) || authOwnerIds_(env)[0] || "").trim();
   const user = JSON.stringify({
     id: Number(tid) || tid,
     first_name: String((params && params.firstName) || "Arseniy"),
@@ -38062,6 +38281,19 @@ function partnerDefaultSlotWorker_() {
   };
 }
 
+async function partnerAlertDeferredFail_(env, order, errText) {
+  // partner-sec: владельцу короткое TG, если заявка не встала в listDeferred.
+  const ids = authOwnerIds_(env);
+  const oid = String((order && order.id) || "");
+  const loc = String((order && (order.locationName || order.locationId)) || "");
+  const text = "Партнёрка: заявка " + oid + (loc ? " · " + loc : "") + " не встала в очередь Бойни. " + String(errText || "").slice(0, 120);
+  for (let i = 0; i < ids.length; i++) {
+    try {
+      await telegramSendTextWorker_(env, ids[i], text, null);
+    } catch (eSend) {}
+  }
+}
+
 async function mutatePartnerD1_(action, params, env) {
   const a = String(action || "");
   if (/^partnerSeedDefaults$/i.test(a)) {
@@ -38447,17 +38679,10 @@ async function mutatePartnerD1_(action, params, env) {
       return { status: "error", message: "forbidden_point" };
     }
     let basket = params && (params.basket || params.basketJson);
-    if (typeof basket === "string") {
-      try {
-        basket = JSON.parse(basket);
-      } catch (e) {
-        basket = [];
-      }
-    }
-    if (!Array.isArray(basket)) basket = [];
-    basket = basket.filter(function (b) {
-      return b && (Number(b.qty) || 0) > 0;
-    });
+    // partner-sec: единая серверная валидация корзины (конечное целое, шаг, потолок).
+    const checkedB = partnerValidateBasket_(basket, { requireNonEmpty: true });
+    if (!checkedB.ok) return { status: "error", message: checkedB.message };
+    basket = checkedB.basket;
     if (!basket.length) return { status: "error", message: "empty_basket" };
     // NFC rules
     for (let bi = 0; bi < basket.length; bi++) {
@@ -38476,7 +38701,8 @@ async function mutatePartnerD1_(action, params, env) {
     const access = admin.access || [];
     for (let i = 0; i < access.length; i++) {
       const row = access[i];
-      if (String(row.status || "active").toLowerCase() === "revoked") continue;
+      // partner-sec: заказ только при статусе доступа строго active (pending не проходит).
+      if (partnerAccessStatus_(row) !== "active") continue;
       const matchU = username && partnerNormUserWorker_(row.username) === username;
       const matchT = tid && String(row.telegramId || "") === tid;
       if (!(matchU || matchT)) continue;
@@ -38594,6 +38820,24 @@ async function mutatePartnerD1_(action, params, env) {
     const totalByn = partnerMoney_(quote.totalByn);
     const deliveryByn = quote.deliveryByn != null ? partnerMoney_(quote.deliveryByn) : 0;
     const treatsByn = quote.treatsByn != null ? partnerMoney_(quote.treatsByn) : totalByn;
+    const clientRequestId = String((params && (params.clientRequestId || params.requestId)) || "").trim().slice(0, 80);
+    const basketFp = partnerBasketFingerprint_(basket);
+    let pack = (await getSnapRaw_(env, "partnerOrders")) || { status: "success", orders: [] };
+    pack.orders = Array.isArray(pack.orders) ? pack.orders.slice() : [];
+    // partner-sec: повтор в ~60 с возвращает уже созданный заказ.
+    const dup = partnerFindRecentDupOrder_(pack.orders, locationId, basketFp, clientRequestId, Date.now());
+    if (dup) {
+      return {
+        status: "success",
+        order: dup,
+        id: dup.id,
+        deferredId: dup.deferredId || "",
+        duplicate: true,
+        d1Verified: true,
+        pendingSheets: false,
+        fromGas: false
+      };
+    }
     const id = partnerUid_("po");
     const order = {
       id: id,
@@ -38615,25 +38859,56 @@ async function mutatePartnerD1_(action, params, env) {
       deliverTimeTo: "",
       deliverTimeLabel: "",
       deferredId: "",
+      clientRequestId: clientRequestId,
       totalByn: totalByn,
       treatsByn: treatsByn,
       deliveryByn: deliveryByn,
       currency: "BYN"
     };
-    let pack = (await getSnapRaw_(env, "partnerOrders")) || { status: "success", orders: [] };
-    pack.orders = Array.isArray(pack.orders) ? pack.orders.slice() : [];
     pack.orders.unshift(order);
     pack.status = "success";
     pack._d1TouchedAt = Date.now();
     pack._wipeEmpty = false;
     await putSnap_(env, "partnerOrders", pack);
     let deferredId = "";
+    let enqueueErr = "";
     try {
       deferredId = await partnerEnqueueDeferredD1Worker_(order, env);
     } catch (eDf) {
       deferredId = "";
+      enqueueErr = String((eDf && eDf.message) || eDf || "enqueue_failed");
     }
-    order.deferredId = deferredId;
+    if (!deferredId) {
+      // partner-sec: сбой очереди Бойни не глотаем — лог и короткое TG владельцу.
+      console.log("partnerEnqueueDeferred", JSON.stringify({
+        ok: false,
+        orderId: id,
+        error: enqueueErr || "empty_deferred_id"
+      }));
+      try {
+        await partnerAlertDeferredFail_(env, order, enqueueErr || "empty_deferred_id");
+      } catch (eAl) {}
+    }
+    order.deferredId = deferredId || "";
+    // partner-sec: реальный deferredId пишем в partnerOrders после постановки в listDeferred.
+    try {
+      let pack2 = (await getSnapRaw_(env, "partnerOrders")) || pack;
+      pack2.orders = Array.isArray(pack2.orders) ? pack2.orders.slice() : [];
+      for (let di = 0; di < pack2.orders.length; di++) {
+        if (pack2.orders[di] && String(pack2.orders[di].id) === id) {
+          pack2.orders[di] = Object.assign({}, pack2.orders[di], { deferredId: order.deferredId });
+          break;
+        }
+      }
+      pack2._d1TouchedAt = Date.now();
+      await putSnap_(env, "partnerOrders", pack2);
+    } catch (eSaveDf) {
+      console.log("partnerOrdersDeferredId", JSON.stringify({
+        ok: false,
+        orderId: id,
+        error: String((eSaveDf && eSaveDf.message) || eSaveDf)
+      }));
+    }
     return {
       status: "success",
       order: order,
@@ -42763,8 +43038,8 @@ async function stageGProbe_(env) {
   } catch (ePt) {}
   if (!point) point = partnerLiveTestCurrentWorker_() || { id: "pt_varka_repina_4", networkId: "net_varka", name: "Varka" };
   const made = await mutatePartnerD1_("partnerSubmitOrder", {
-    telegramId: "827494606",
-    username: "one_more_person_228",
+    telegramId: (PARTNER_CANON_OWNER_TIDS && PARTNER_CANON_OWNER_TIDS[0]) || "",
+    username: (PARTNER_CANON_OWNER_USERS && PARTNER_CANON_OWNER_USERS[0]) || "one_more_person_228",
     locationId: point.id,
     networkId: point.networkId,
     userName: "ТЕСТ",

@@ -123,6 +123,9 @@ vm.runInContext(
     "var _authEnforceFlag = true;",
     extractLine_(workerSrc, "const AUTH_COST_ACTIONS_RE"),
     extractLine_(workerSrc, "const AUTH_ACTOR_AS_TID_RE"),
+    extractFn_(workerSrc, "partnerNeedsVerifiedAuth_"),
+    extractFn_(workerSrc, "partnerIsAdminWrite_"),
+    extractFn_(workerSrc, "partnerAdminWriteOk_"),
     extractFn_(workerSrc, "handleAction_"),
     extractFn_(workerSrc, "partnerAdminRoleNorm_"),
     extractFn_(workerSrc, "partnerAdminRowOpen_"),
@@ -140,7 +143,7 @@ vm.runInContext(
   sb
 );
 const T = sb.__t;
-const ENV = { DB: {}, TELEGRAM_BOT_TOKEN: BOT_TOKEN, OWNER_TELEGRAM_IDS: OWNER, SUBS_VIEW_PASSWORD: "s3cret" };
+const ENV = { DB: {}, TELEGRAM_BOT_TOKEN: BOT_TOKEN, OWNER_TELEGRAM_IDS: OWNER, PARTNER_OWNER_TIDS: "827494606", PARTNER_OWNER_USERNAMES: "one_more_person_228", SUBS_VIEW_PASSWORD: "s3cret" };
 
 async function run() {
   console.log("Worker: initData HMAC");
@@ -321,7 +324,7 @@ async function run() {
   ok(r.rawCost === 5, "owner keeps rawCost");
 
   console.log("Worker: partner-owner config + legacy escape hatch");
-  ok(sb.PARTNER_CANON_OWNER_TIDS.indexOf("827494606") >= 0 && sb.PARTNER_CANON_OWNER_USERS.indexOf("one_more_person_228") >= 0, "partner owner defaults kept (827494606 / one_more_person_228)");
+  ok(sb.PARTNER_CANON_OWNER_TIDS.indexOf("827494606") >= 0 && sb.PARTNER_CANON_OWNER_USERS.indexOf("one_more_person_228") >= 0, "partner owner ids come from PARTNER_OWNER_TIDS / PARTNER_OWNER_USERNAMES");
   const helperInit = signInitData({ id: 827494606, first_name: "H", username: "one_more_person_228" }, BOT_TOKEN, now);
   const beforePii = innerCalls.length;
   r = await T.handleAction_("partnerGetMe", { telegramId: "827494606", username: "one_more_person_228" }, ENV);
@@ -338,7 +341,7 @@ async function run() {
   r = await T.handleAction_("partnerCalcPrice", { basket: "[]" }, ENV);
   ok(r.inner === true && r.action === "partnerCalcPrice", "partnerCalcPrice stays public without initData");
   r = await T.handleAction_("partnerSavePoint", { telegramId: "827494606", username: "one_more_person_228", name: "x", networkId: "net" }, ENV);
-  ok(innerCalls[innerCalls.length - 1].a === "partnerSavePoint" && innerCalls[innerCalls.length - 1].p._unverified === "1", "writes still reach the handler and stay marked unverified");
+  ok(r.status === "error" && r.message === "auth_required", "unsigned partnerSavePoint is rejected");
   r = await T.handleAction_("partnerVarkaBroadcast", { _varkaAdminAuth: "1" }, ENV);
   ok(r.inner === true && innerCalls[innerCalls.length - 1].p._authVerified === "1" && innerCalls[innerCalls.length - 1].p.telegramId === "827494606", "VARKA_ADMIN_KEY still stamps the canon owner");
   const noNick = signInitData({ id: 5555, first_name: "S" }, BOT_TOKEN, now);

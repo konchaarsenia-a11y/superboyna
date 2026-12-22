@@ -88,6 +88,25 @@ const sandbox = {
   partnerMinTreatReject_: function () {
     return null;
   },
+  partnerValidateBasket_: function (basket) {
+    let b = basket;
+    if (typeof b === "string") {
+      try { b = JSON.parse(b); } catch (e) { b = []; }
+    }
+    if (!Array.isArray(b)) b = [];
+    b = b.filter(function (row) { return row && (Number(row.qty) || 0) > 0; });
+    return { ok: b.length > 0, basket: b, message: b.length ? "" : "empty_basket" };
+  },
+  partnerBasketFingerprint_: function (basket) {
+    return JSON.stringify(basket || []);
+  },
+  partnerFindRecentDupOrder_: function () {
+    return null;
+  },
+  partnerAlertDeferredFail_: async function () {},
+  partnerAccessStatus_: function (row) {
+    return String((row && row.status) || "active").toLowerCase() || "active";
+  },
   partnerQuoteTreatsByn_: async function () {
     return { status: "success", totalByn: 16, treatsByn: 12, deliveryByn: 4 };
   },

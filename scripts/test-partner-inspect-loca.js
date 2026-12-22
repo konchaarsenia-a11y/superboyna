@@ -94,11 +94,8 @@ if (!/function isInspectLocaUser_/.test(appSrc) || !/function goInspectLoca/.tes
 if (!/isVarkaInspectBlocked_/.test(appSrc) || !/pt_varka_/.test(appSrc)) {
   fail("UI must keep blocking Varka in inspect picker");
 }
-if (!/CANON_OWNER_TIDS_\s*=\s*\[[^\]]*827494606[^\]]*\]/.test(appSrc)) {
-  fail("do not drop helper from owner cabinet allowlist");
-}
-if (!/CANON_OWNER_TIDS_\s*=\s*\[[^\]]*650923866/.test(appSrc)) {
-  fail("UI owner allowlist must include Arseniy");
+if (/650923866|827494606/.test(appSrc)) {
+  fail("varka/app.html must not hardcode owner telegram ids");
 }
 
 if (!/PARTNER_INSPECT_LOCA_TIDS = \[\]/.test(workerSrc)) {
@@ -122,8 +119,8 @@ if (!/canPickInspectLoca/.test(workerSrc)) {
 if (!/partnerInspectWantLoca_/.test(workerSrc)) {
   fail("worker locationId inspect filter missing");
 }
-if (!/PARTNER_CANON_OWNER_TIDS = \["827494606"\]/.test(workerSrc)) {
-  fail("do not drop helper from canon owner tids");
+if (!/PARTNER_CANON_OWNER_TIDS = \[\]/.test(workerSrc)) {
+  fail("canon owner tids must be filled from PARTNER_OWNER_TIDS");
 }
 if (/PARTNER_CANON_OWNER_TIDS = \["650923866"/.test(workerSrc) ||
     /PARTNER_CANON_OWNER_TIDS = \["650923866", "827494606"\]/.test(workerSrc)) {
@@ -155,6 +152,7 @@ vm.runInContext(
   ].join("\n"),
   sandbox
 );
+vm.runInContext('PARTNER_CANON_OWNER_TIDS.push("827494606"); PARTNER_CANON_OWNER_USERS.push("one_more_person_228");', sandbox);
 
 const helper = { username: "one_more_person_228", telegramId: "827494606" };
 const arseniy = { username: "arseniyhotko", telegramId: "650923866" };

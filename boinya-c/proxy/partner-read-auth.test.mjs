@@ -113,6 +113,9 @@ vm.runInContext(
     workerSrc.slice(a0, a1),
     extractFn_(workerSrc, "authApplyEnvConfig_"),
     "var _authEnforceFlag = true;",
+    extractFn_(workerSrc, "partnerNeedsVerifiedAuth_"),
+    extractFn_(workerSrc, "partnerIsAdminWrite_"),
+    extractFn_(workerSrc, "partnerAdminWriteOk_"),
     extractFn_(workerSrc, "handleAction_"),
     extractFn_(workerSrc, "stampVarkaAdminOwner_"),
     extractFn_(workerSrc, "cutoverPartnerGetMe_"),
@@ -128,7 +131,7 @@ vm.runInContext(
 );
 
 const T = sb.__t;
-const ENV = { DB: {}, TELEGRAM_BOT_TOKEN: BOT_TOKEN, OWNER_TELEGRAM_IDS: OWNER };
+const ENV = { DB: {}, TELEGRAM_BOT_TOKEN: BOT_TOKEN, OWNER_TELEGRAM_IDS: OWNER, PARTNER_OWNER_TIDS: HELPER, PARTNER_OWNER_USERNAMES: "one_more_person_228" };
 const helperInit = signInitData(
   { id: Number(HELPER), first_name: "H", username: "one_more_person_228" },
   BOT_TOKEN,
@@ -208,17 +211,19 @@ test("Boinya desktop login still opens partnerListAdmin", async () => {
   assert.equal(last().p.telegramId, OWNER);
 });
 
-test("partnerCalcPrice stays public and writes are not gated here", async () => {
+test("partnerCalcPrice stays public and unsigned writes are rejected", async () => {
   const price = await T.handleAction_("partnerCalcPrice", { basket: "[]" }, ENV);
   assert.equal(price.inner, true);
   assert.equal(price.action, "partnerCalcPrice");
+  const before = innerCalls.length;
   const save = await T.handleAction_(
     "partnerSavePoint",
     { telegramId: HELPER, username: "one_more_person_228", name: "x", networkId: "net" },
     ENV
   );
-  assert.equal(save.inner, true);
-  assert.equal(last().p._unverified, "1");
+  assert.equal(save.status, "error");
+  assert.equal(save.message, "auth_required");
+  assert.equal(innerCalls.length, before);
   const broadcast = await T.handleAction_("partnerVarkaBroadcast", { _varkaAdminAuth: "1" }, ENV);
   assert.equal(broadcast.inner, true);
   assert.equal(last().p._authVerified, "1");
