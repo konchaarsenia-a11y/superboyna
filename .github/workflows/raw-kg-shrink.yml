@@ -34,8 +34,8 @@ jobs:
         run: node --test boinya-c/proxy/price-canon-v2.test.mjs
 
   live:
-    # raw-kg-shrink: live на PR (мягко), push/main и dispatch (жёстко).
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'push'
+    # GB-46: live/dry против прод — только вручную; на PR/push остаётся unit.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [unit]
