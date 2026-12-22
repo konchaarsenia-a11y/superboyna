@@ -62,10 +62,22 @@
     return (hub && hub.miniAppUrl) || VARKa;
   }
 
+  function paintMaintBanner_() {
+    // maintenance-mode 2026-12-22
+    var slot = document.getElementById("phMaintSlot");
+    if (!slot) return;
+    if (hub && hub.maintenanceOn === true) {
+      slot.innerHTML = '<p class="b-note" id="phMaintBanner" style="margin:0 0 10px;padding:10px 12px;border:1px solid var(--b-line);border-radius:14px">В Партнёрке включены техработы (доступ только у владельца)</p>';
+    } else {
+      slot.innerHTML = "";
+    }
+  }
+
   function paintChrome() {
     sh().dock("");
     sh().main(
       '<button type="button" class="nx-link" data-act="more-back">← Ещё</button>' +
+      '<div id="phMaintSlot"></div>' + // maintenance-mode 2026-12-22
       '<article class="b-card">' +
         '<div class="nx-cut-head" style="justify-content:space-between">' +
           '<p class="b-lbl" style="margin:0">Партнёры</p>' +
@@ -77,6 +89,7 @@
       "</article>" +
       '<div id="phBody"></div>'
     );
+    paintMaintBanner_(); // maintenance-mode 2026-12-22
     paintBody();
   }
 
@@ -370,6 +383,7 @@
       }, { timeoutMs: 35000, cacheTtlMs: 0 });
       if (res && res.status === "success") hub = res;
     } catch (e) {}
+    paintMaintBanner_(); // maintenance-mode 2026-12-22
     if (document.getElementById("phBody")) {
       var link = document.getElementById("partnerHubOpenLink");
       if (link) link.href = miniHref();

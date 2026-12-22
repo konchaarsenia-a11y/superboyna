@@ -163,31 +163,34 @@
     }
     .pill.wrap-c { display: block; width: fit-content; }
 
+    /* maintenance-mode 2026-12-22 */
     .locked-screen {
       min-height: 72vh;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
-      text-align: center; gap: 0;
+      text-align: center; gap: 14px;
+      padding: 8px 0 28px;
     }
-    .maint-sign {
-      margin-top: 28px;
-      display: flex; flex-direction: column; align-items: center; gap: 14px;
+    .maint-photo {
+      width: 100%;
+      max-width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 18px;
+      object-fit: contain;
     }
-    .maint-glyph {
-      width: 72px; height: 64px;
-      display: grid; place-items: center;
-      animation: maintPulse 2.4s ease-in-out infinite;
-    }
-    .maint-glyph svg { width: 72px; height: 64px; display: block; }
-    @keyframes maintPulse {
-      0%, 100% { transform: translateY(0); opacity: 1; }
-      50% { transform: translateY(-3px); opacity: 0.88; }
-    }
-    .maint-sign .sub {
-      margin: 0;
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--text);
+    .maint-title {
+      margin: 2px 0 0;
+      font-size: 20px;
+      font-weight: 800;
+      line-height: 1.3;
       letter-spacing: 0.01em;
+    }
+    .maint-contact {
+      color: var(--accent);
+      font-weight: 700;
+      font-size: 15px;
+      line-height: 1.4;
+      text-decoration: none;
     }
 
     .door {
@@ -635,19 +638,12 @@
       </form>
     </div>
 
-    <!-- Техработы (ручной режим) -->
+    <!-- maintenance-mode 2026-12-22 -->
     <div id="screenLocked" class="screen">
       <div class="locked-screen">
-        <div class="maint-sign" aria-label="Технические работы">
-          <div class="maint-glyph" aria-hidden="true">
-            <svg viewBox="0 0 72 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <path d="M36 4 L68 60 H4 Z" fill="#f59a2e" stroke="#1a140e" stroke-width="3" stroke-linejoin="round"/>
-              <rect x="33" y="22" width="6" height="20" rx="2" fill="#1a140e"/>
-              <circle cx="36" cy="50" r="3.2" fill="#1a140e"/>
-            </svg>
-          </div>
-          <div class="sub" id="lockedMsg">Ведутся технические работы</div>
-        </div>
+        <img id="lockedImg" class="maint-photo" src="assets/maintenance.jpg" alt="Ведутся технические работы">
+        <h1 class="maint-title" id="lockedTitle">Ведутся технические работы</h1>
+        <a class="maint-contact" id="lockedContact" href="https://t.me/one_more_person_228" target="_blank" rel="noopener">По любым вопросам писать @one_more_person_228</a>
       </div>
     </div>
 
@@ -819,7 +815,7 @@
 
   <script>
 (function () {
-  var APP_VER = "3.3.68";
+  var APP_VER = "3.3.69"; // maintenance-mode 2026-12-22
   // Бойня C (Worker+D1) — тот же бэкенд, что конвейер. Не сырой GAS /exec.
   var VARKA_WEBHOOK_URL = "https://boinya-c.konchaarsenia.workers.dev";
   var SESSION_KEY = "gb_partner_session_v12";
@@ -1848,7 +1844,10 @@
     return "";
   }
 
+  var maintenanceLatched_ = false; // maintenance-mode 2026-12-22
+
   function show(id) {
+    if (maintenanceLatched_) id = "screenLocked"; // maintenance-mode 2026-12-22
     ["screenBoot", "screenLogin", "screenLocked", "screenPoints", "screenOrder", "screenMyOrders", "screenCabinet", "screenSuggest"].forEach(function (s) {
       var el = document.getElementById(s);
       if (el) el.classList.toggle("on", s === id);
@@ -1883,14 +1882,50 @@
     updateCartButton_();
   }
 
-  function showLocked_(msg) {
+  function paintLockedScreen_(msg, data) {
+    // maintenance-mode 2026-12-22
+    data = data || {};
+    var title = msg || data.message || "Ведутся технические работы";
+    var handle = data.contactHandle || "@one_more_person_228";
+    var url = data.contactUrl || "https://t.me/one_more_person_228";
+    var img = document.getElementById("lockedImg");
+    if (img) img.src = "assets/maintenance.jpg";
+    var titleEl = document.getElementById("lockedTitle");
+    if (titleEl) titleEl.textContent = title;
+    var link = document.getElementById("lockedContact");
+    if (!link) return;
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "По любым вопросам писать " + handle;
+    link.onclick = function (ev) {
+      try {
+        var tg = window.Telegram && window.Telegram.WebApp;
+        if (tg && typeof tg.openTelegramLink === "function") {
+          if (ev && ev.preventDefault) ev.preventDefault();
+          tg.openTelegramLink(url);
+          return false;
+        }
+      } catch (eOpen) {}
+    };
+  }
+
+  function showLocked_(msg, data) {
+    // maintenance-mode 2026-12-22
+    maintenanceLatched_ = true;
     clearSession_();
     state.me = null;
     state.point = null;
     state.cart = {};
-    var el = document.getElementById("lockedMsg");
-    if (el) el.textContent = msg || "Ведутся технические работы";
+    paintLockedScreen_(msg, data);
     show("screenLocked");
+  }
+
+  function noteMaintenance_(data) {
+    // maintenance-mode 2026-12-22
+    if (!data || (data.status !== "maintenance" && data.maintenance !== true)) return false;
+    try { showLocked_(data.message, data); } catch (eLock) {}
+    return true;
   }
 
   function onlyPoint_() {
@@ -3416,6 +3451,7 @@
           if (done) return;
           done = true;
           clearTimeout(t);
+          noteMaintenance_(data); // maintenance-mode 2026-12-22
           resolve(data);
         }).catch(function () {
           if (done) return;
@@ -3440,6 +3476,7 @@
         if (done) return;
         done = true;
         try { delete window[cb]; } catch (e) {}
+        noteMaintenance_(data); // maintenance-mode 2026-12-22
         resolve(data);
       };
       var s = document.createElement("script");

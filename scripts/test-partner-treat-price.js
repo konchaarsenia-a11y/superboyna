@@ -52,7 +52,7 @@ if (/partnerOrderGramsReject_/.test(workerSrc) || /partnerOrderGramsReject_/.tes
 if (/Бесплатная заявка|бесплатно/.test(varkaSrc)) fail("varka still says the order is free");
 if (!/id="orderTotalHint"/.test(varkaSrc)) fail("varka must show the sum under the order");
 if (!/action:\s*"partnerCalcPrice"/.test(varkaSrc)) fail("varka must quote via partnerCalcPrice");
-if (!/APP_VER = "3\.3\.68"/.test(varkaSrc)) fail("varka version must be 3.3.68");
+if (!/APP_VER = "3\.3\.69"/.test(varkaSrc)) fail("varka version must be 3.3.69");
 if (!/Чем больше заказ, тем выгоднее/.test(varkaSrc)) fail("varka price note must be the short line");
 if (/Система автоматически даёт скидку за объём/.test(varkaSrc)) fail("varka still has the long volume note");
 if (!/Минимальный заказ — 100 г/.test(varkaSrc)) fail("varka min hint must be 100 g");

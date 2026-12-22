@@ -90,12 +90,14 @@ Helper #281 (`827494606`) — канон-owner, не трогать. Arseniy `65
 
 **Prod v3+:** демо-вход выключен.  
 - Есть `Partner_Access` → только выданные точки (даже если человек owner Бойни)  
-- **Канон-owner** партнёрки: `827494606` / `@one_more_person_228` и `650923866`. Все активные точки, включая Varka (`ownerMode`). «Выдать доступ» виден. Owner бьёт exclude Varka. Мини-апп (`3.3.68`) верит флагу `partnerGetMe`: `ownerMode && isOwner && role==="owner"` (сервер сверяет initData). Список `CANON_OWNER_TIDS_` — запасной, если флагов нет.  
+- **Канон-owner** партнёрки: `827494606` / `@one_more_person_228` и `650923866`. Все активные точки, включая Varka (`ownerMode`). «Выдать доступ» виден. Owner бьёт exclude Varka. Мини-апп (`3.3.69`) верит флагу `partnerGetMe`: `ownerMode && isOwner && role==="owner"` (сервер сверяет initData). Список `CANON_OWNER_TIDS_` — запасной, если флагов нет.  
 - **Arseniy** `650923866` / `@arseniyhotko` входит в этот список. Строка staff на `pt_varka_rokoss_80` в `Partner_Access` может остаться, кабинет открывает канон-owner, не эта строка.  
 - Любой другой owner Бойни без Access → **нет** кабинета партнёрки  
 - Админка — вкладка **Партнёры** в Бойне (owner identity в списке доступов скрыт)
 
 Worker: `@one_more_person_228` — **полный owner** (allowlist `PARTNER_CANON_OWNER_*`). Скоуп «все кроме Varka» снят: `isPartnerOwnerAllUser_` не применяется к canon-owner. **Inspect loca / чип «Лока» сняты**. Single-point live-test выкл. Deploy — **Worker** (CI на merge в `main`) + Pages `varka/` + clasp `Code.gs`.
+
+**Техработы:** D1 `snap_cache`, ключ `partnerMaintenance`. Нет ключа или `on !== true` — Партнёрка и бот работают как раньше. Код ключ сам не пишет.
 
 ### Команда «следующая точка»
 
