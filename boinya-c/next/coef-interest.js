@@ -20,20 +20,24 @@
     return Math.round((Number(n) || 0) * 100) / 100;
   }
 
-  /** Полная переменная себестоимость месяца: сырьё+recover+бензин+сборщик+пакеты+себес фракций.
-   *  «В чистое» 0.60×N в цене, не в себесе интереса. */
+  /** Полная переменная себестоимость месяца: сырьё+recover+7.60×N+пакеты.
+   *  hot-fix: 7.60×N = бензин 4 + сборщик 3 + 0.60; fracCost не в себесе маржи. */
   function monthVariableCost_(fact) {
     fact = fact || {};
     var raw = Number(fact.rawCost) || 0;
     var recover = Number(fact.recoverByn) || 0;
     var n = Math.max(1, Number(fact.deliveriesN) || 1);
-    var gas = Number(fact.gasByn);
-    if (!isFinite(gas)) gas = 4 * n;
-    var assembly = Number(fact.assemblyByn);
-    if (!isFinite(assembly)) assembly = 3 * n;
+    // hot-fix: 7.60×N (4+3+0.60), не 7×N
+    var delivery = Number(fact.deliveryByn);
+    if (!isFinite(delivery)) {
+      var gas = Number(fact.gasByn);
+      if (!isFinite(gas)) gas = 4 * n;
+      var assembly = Number(fact.assemblyByn);
+      if (!isFinite(assembly)) assembly = 3 * n;
+      delivery = gas + assembly + 0.60 * n;
+    }
     var packs = Number(fact.packagesByn) || 0;
-    var fracCost = Number(fact.fracCostByn != null ? fact.fracCostByn : fact.fracCost) || 0;
-    return round2(raw + recover + gas + assembly + packs + fracCost);
+    return round2(raw + recover + delivery + packs);
   }
 
   function pickTier_(pct) {

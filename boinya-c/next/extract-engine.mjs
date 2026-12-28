@@ -225,14 +225,20 @@ ${body}
     ppNeedManualSlot = !!s.needManualSlot;
     retailPaidDelivery = !!s.retailPaidDelivery;
     retailPriceManual = !!s.retailPriceManual;
-    if (s.retailDeliveryFee != null && isFinite(Number(s.retailDeliveryFee))) PRICE_RETAIL_DELIVERY_BYN = Number(s.retailDeliveryFee);
+    if (s.retailDeliveryFee != null && isFinite(Number(s.retailDeliveryFee))) {
+      var feeN = Number(s.retailDeliveryFee);
+      // hot-fix: +15 только на заказ, глобальный fee прайса не трогаем
+      if (feeN !== 15) PRICE_RETAIL_DELIVERY_BYN = feeN;
+    }
     if (s.retailFreeFrom != null && isFinite(Number(s.retailFreeFrom))) PRICE_RETAIL_FREE_FROM = Number(s.retailFreeFrom);
   }
 
-  function retailQuote(list, paid) {
+  function retailQuote(list, paid, feeOpt) {
     var local = calcRetailBasketTotal(list || [], { deliveriesN: 1, applyDelivery: false });
     if (paid && local.goods > 0) {
-      local.delivery = PRICE_RETAIL_DELIVERY_BYN;
+      var feeN = Number(feeOpt);
+      // hot-fix: per-order fee (в т.ч. +15) без записи в глобальный PRICE_RETAIL_DELIVERY_BYN
+      local.delivery = isFinite(feeN) ? feeN : PRICE_RETAIL_DELIVERY_BYN;
       local.deliveryTimes = 1;
       local.total = Math.round((local.goods + local.delivery) * 100) / 100;
       local.paidDeliveryForced = true;

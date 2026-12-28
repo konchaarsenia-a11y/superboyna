@@ -109,8 +109,16 @@
     if (main && y) main.scrollTop = y;
   }
 
+  var showGen = 0;
+
+  // hot-fix: leave — не рисовать расходы в чужой экран после ухода
+  function leave() {
+    showGen++;
+  }
+
   async function showInto(opts) {
     opts = opts || {};
+    var gen = ++showGen;
     ensureMonth();
     var month = ensureMonth();
     var box = document.getElementById("expRoot");
@@ -133,6 +141,8 @@
         if (pullFlight === job) pullFlight = null;
       }
     }
+    // hot-fix: после await — только если всё ещё на экране расходов
+    if (gen !== showGen) return;
     if (!document.getElementById("expRoot")) return;
     paint();
   }
@@ -359,6 +369,7 @@
   root.BoinyaExpenses = {
     bind: bind,
     showInto: showInto,
+    leave: leave,
     refreshQuiet: refreshQuiet,
     onAct: onAct,
     remindLight: remindLight,

@@ -70,19 +70,42 @@
     return x.toFixed(2).replace(/0+$/, "").replace(/\.$/, "").replace(".", ",");
   }
 
-  /** Розница: пустой override следует правилу прайса, «paid»/«free» его перекрывают. */
+  /** Розница: пустой override следует правилу прайса, «paid»/«free»/«plus15» его перекрывают. */
   function retailCalcChoice_(engine, list, override) {
     var auto = engine.calcRetailBasketTotal(list || [], { deliveriesN: 1 });
-    var mode = override === "paid" || override === "free" ? override : (auto.delivery > 0 ? "paid" : "free");
-    var quote = engine.retailQuote ? engine.retailQuote(list || [], mode === "paid") : auto;
-    var note = mode === "paid" && quote.delivery > 0
-      ? ("+" + rubShort_(quote.delivery) + " р")
+    var stdFee = Number(auto.deliveryFee);
+    if (!isFinite(stdFee) || stdFee === 15) stdFee = 9;
+    var mode;
+    var fee = 0;
+    if (override === "plus15" || override === "15") {
+      mode = "plus15";
+      fee = 15;
+    } else if (override === "paid" || override === "plus9" || override === "9") {
+      mode = "paid";
+      fee = stdFee;
+    } else if (override === "free" || override === "none" || override === "0") {
+      mode = "free";
+      fee = 0;
+    } else {
+      mode = auto.delivery > 0 ? "paid" : "free";
+      fee = mode === "paid" ? stdFee : 0;
+    }
+    var goods = Number(auto.goods) || 0;
+    var delivery = 0;
+    var total = goods;
+    // hot-fix: +9/+15 в итоге локально, глобальный fee не трогаем
+    if (mode !== "free" && goods > 0 && fee > 0) {
+      delivery = fee;
+      total = Math.round((goods + fee) * 100) / 100;
+    }
+    var note = delivery > 0
+      ? ("+" + rubShort_(delivery) + " р")
       : "доставка не считается";
     return {
       mode: mode,
-      total: quote.total,
-      goods: quote.goods,
-      delivery: quote.delivery,
+      total: total,
+      goods: goods,
+      delivery: delivery,
       note: note
     };
   }
@@ -1122,9 +1145,12 @@
       '<button type="button" class="b-seg__item" data-act="cl-mode" data-m="cost">Себес</button></div>';
     if (price.mode === "retail") {
       var retailNow = retailCalcChoice_(eng(), allItems(), price.retailDelivery);
+      var feeLbl = Number(eng().PRICE_RETAIL_DELIVERY_BYN && eng().PRICE_RETAIL_DELIVERY_BYN()) || 9;
+      if (!isFinite(feeLbl) || feeLbl === 15) feeLbl = 9;
       html += '<p class="b-lbl">Доставка</p><div class="b-seg">' +
-        '<button type="button" class="b-seg__item' + (retailNow.mode === "paid" ? " b-seg__item--on" : "") + '" data-act="cl-rdel" data-v="paid">Платная доставка</button>' +
-        '<button type="button" class="b-seg__item' + (retailNow.mode === "free" ? " b-seg__item--on" : "") + '" data-act="cl-rdel" data-v="free">Без доставки</button></div>' +
+        '<button type="button" class="b-seg__item' + (retailNow.mode === "free" ? " b-seg__item--on" : "") + '" data-act="cl-rdel" data-v="free">Нет</button>' +
+        '<button type="button" class="b-seg__item' + (retailNow.mode === "paid" ? " b-seg__item--on" : "") + '" data-act="cl-rdel" data-v="paid">+' + esc(rubShort_(feeLbl)) + "</button>" +
+        '<button type="button" class="b-seg__item' + (retailNow.mode === "plus15" ? " b-seg__item--on" : "") + '" data-act="cl-rdel" data-v="plus15">+15</button></div>' +
         '<p class="b-note">' + esc(retailNow.note) + "</p>";
       /* price-basis-interest-h1: шкала интереса в рознице от фактического себеса. */
       html += '<div id="cxInterest">' + coefInterestBlock_(price.coef) + "</div>";
@@ -1343,7 +1369,12 @@
     if (k === "cxApt" && card) { card.addrFlat = v; joinAddr(); }
     if (k === "cxDoor" && card) card.doorCode = v;
     if (k === "cxPhone" && card) card.phone = v;
-    if (k === "cxStated" && card) { card.statedCost = v; card.statedTouched = true; }
+    if (k === "cxStated" && card) {
+      card.statedCost = v;
+      card.statedTouched = true;
+      // hot-fix: живая маржа при смене указанной
+      paintInterestLive_();
+    }
     if (k === "cxSv2" && card) card.surveyBp2Due = v;
     if (k === "cxSvF" && card) card.surveyFinalDue = v;
     if (k === "cxOwner" && card) card.ownerTelegramId = v;
@@ -1668,6 +1699,8 @@
         card.scheme === "RAW26" ? "схема сырьё×coef + recover + 7.60×N" : "старая схема ×2.3+11+6N"
       );
     }
+    // hot-fix: маржа при пакетах/фракциях/составе как paintInterestLive_
+    paintInterestLive_();
   }
 
   function cardBasketList_() {
@@ -1821,6 +1854,28 @@
     }
   }
 
+  /** hot-fix: заполнить card.econ для маржи, не трогая указанную / D1. */
+  function fillCardEconLocal_() {
+    if (!(card && card.sheet === "ПП")) return;
+    var cost = Number(card._rawCost) || 0;
+    var factRaw = Number(card._factRawCost) || cost;
+    if (!(cost > 0) && !(factRaw > 0)) return;
+    var list = cardBasketList_();
+    if (!list.length) return;
+    var packsByn = P().packagesBynFromUCountsLocal_(card.packCounts || {});
+    var q = P().quotePp({
+      scheme: card.scheme || "RAW26",
+      coef: card.coef,
+      deliveriesN: monthN(card.deliveries),
+      costSum: cost || factRaw,
+      factCostSum: factRaw || cost,
+      list: list,
+      packagesByn: packsByn,
+      fracRates: card.fracs || fracRates()
+    });
+    if (q && q.fact) card.econ = q.fact;
+  }
+
   /**
    * Перед сменой M: live-сырьё оставляем; invert от указанной НЕ сидим.
    * Иначе ввод «3» в поле при stated 144.63 даёт S=(P−F)/M ⇒ P'≡P (не 183.63).
@@ -1892,6 +1947,9 @@
          через ~20–30с (liveCalc) переписывал calcFactCost/econ — факт «прыгал» в карточке и Экономике. */
       if (seqAtStart !== cardPriceSeq) return;
       if (card._econSheetOpen) return;
+      // hot-fix: econ для маржи сразу после live, указанную не пишем
+      try { fillCardEconLocal_(); } catch (eEcon) {}
+      paintInterestLive_();
     }
   }
 
@@ -2078,7 +2136,15 @@
     /* price-basis-interest-h1: обновить шкалу без полного paint. */
     var box = document.getElementById("cxInterest");
     if (!box) return;
-    box.innerHTML = coefInterestBlock_(price.coef);
+    var coefNow = (view === "card" && card && card.coef != null) ? card.coef : (price && price.coef);
+    box.innerHTML = coefInterestBlock_(coefNow);
+    // hot-fix: цвета ступени маржи (green/blue/yellow/red/dark-red)
+    var inner = box.querySelector ? box.querySelector(".nx-coef-interest") : null;
+    if (inner && inner.getAttribute && box.setAttribute) {
+      box.setAttribute("data-tier", inner.getAttribute("data-tier") || "");
+    } else if (box.removeAttribute) {
+      box.removeAttribute("data-tier");
+    }
   }
 
   // calc-cost-tab-h1: себес без наценки; доставка внутри quoteCostTab_ всегда 9 (N=1)
@@ -2367,7 +2433,8 @@
     if (card.sheet === "БП" || String(sheet || "") === "БП") {
       if (!card.basketBp1.length && card.basket.length) card.basketBp1 = card.basket.slice();
     }
-    card.scheme = P().parsePpSchemeFromWishes_(res.wishes || "") || res.ppScheme || res.scheme || (card.sheet === "ПП" ? "LEGACY" : "");
+    // hot-fix: calc только RAW26; сохранённый [SCHEME:] не затираем, D1 цены не пишем
+    card.scheme = P().parsePpSchemeFromWishes_(res.wishes || "") || res.ppScheme || res.scheme || (card.sheet === "ПП" ? "RAW26" : "");
     /* Сохранённый coef — только тег [COEF:] в wishes.
        Без тега UI показывает 2.6, но не пишет его, пока пользователь не тронул. */
     var coef = P().parsePpCoefFromWishes_(res.wishes || "");
@@ -2421,6 +2488,9 @@
        Сначала invert (мгновенно), live тихим запросом перебьёт на настоящий cost. */
     if (card.sheet === "ПП" && (card.basket || []).length) {
       seedCardRawCostIfNeeded_(card.coef);
+      // hot-fix: сразу card.econ, чтобы маржа не была 100% от нулевого себеса
+      try { fillCardEconLocal_(); } catch (eOpenEcon) {}
+      paintInterestLive_();
       seedCardRawFromLiveQuiet_().catch(function () {});
     }
     loadPeople().then(function () {
@@ -2940,7 +3010,14 @@
       // calc-cost-tab-h1: режимы pp | retail | cost
       var rawM = String(node.getAttribute("data-m") || "");
       var nextMode = rawM === "retail" ? "retail" : (rawM === "cost" ? "cost" : "pp");
-      if (nextMode !== price.mode) price.retailDelivery = "";
+      if (nextMode !== price.mode) {
+        price.retailDelivery = "";
+        // hot-fix: PP↔retail — сброс старой разбивки подписки
+        price.message = "";
+        price._lastFact = null;
+        price.subTotal = null;
+        price.fact = "";
+      }
       price.mode = nextMode;
       paint();
       schedulePpMessage();
@@ -2951,7 +3028,8 @@
       return true;
     }
     if (act === "cl-rdel") {
-      price.retailDelivery = node.getAttribute("data-v") === "paid" ? "paid" : "free";
+      var rdel = String(node.getAttribute("data-v") || "");
+      price.retailDelivery = rdel === "plus15" ? "plus15" : (rdel === "paid" ? "paid" : "free");
       var retailList = allItems();
       if (retailList.length) {
         var retailPick = retailWithPacks_(retailList);
@@ -3259,13 +3337,13 @@
     var recover = Number(fact.recoverByn) || 0;
     var delivery = Number(fact.deliveryByn) || 0;
     var packs = Number(fact.packagesByn) || 0;
-    var cost = Math.round((raw + recover + delivery + packs) * 100) / 100;
     var statedN = Number(String(stated == null ? "" : stated).replace(",", "."));
     if (!isFinite(statedN) || statedN <= 0) statedN = Math.round(Number(fact.factCost) || 0);
-    var clean = Math.round((statedN - cost) * 100) / 100;
     var g = 0;
     var pcs = 0;
     var lineRows = "";
+    var factLineSum = 0;
+    var hasFactLine = false;
     (lines || []).forEach(function (L) {
       var val = Number(L.val != null ? L.val : L.value) || 0;
       if (L.piece) pcs += val;
@@ -3292,8 +3370,17 @@
         if (man != null) bits.push("в calc " + money2(man) + "/шт");
         tip += bits.join(" · ") + "</div>";
       }
-      lineRows += '<div class="nx-line"><span>' + esc(title) + tip + "</span><b>" + esc(money2(L.cost)) + "</b></div>";
+      // hot-fix: строки + Сырьё от фактического сырья, не себеса в цене
+      var lineCost = L.factCost != null && isFinite(Number(L.factCost)) ? Number(L.factCost) : L.cost;
+      if (L.factCost != null && isFinite(Number(L.factCost))) {
+        hasFactLine = true;
+        factLineSum += Number(L.factCost) || 0;
+      }
+      lineRows += '<div class="nx-line"><span>' + esc(title) + tip + "</span><b>" + esc(money2(lineCost)) + "</b></div>";
     });
+    if (hasFactLine) raw = Math.round(factLineSum * 100) / 100;
+    var cost = Math.round((raw + recover + delivery + packs) * 100) / 100;
+    var clean = Math.round((statedN - cost) * 100) / 100;
     var cutG = Math.round(2.5 * (g / 100) * 100) / 100;
     var lightG = Math.round(0.8 * (g / 100) * 100) / 100;
     var cutP = Math.round(0.5 * pcs * 100) / 100;
@@ -3355,6 +3442,11 @@
           costSnap = liveCost;
         }
         /* card-econ-fact-h1: не пересчитываем _factRawCost при открытии Экономики — факт заморожен. */
+        // hot-fix: Сырьё в Экономике — фактический raw (строки берут L.factCost)
+        if (factSnap && P().recalcPpFactCostSum) {
+          var factRawSnap = P().recalcPpFactCostSum(resE, listE) || 0;
+          if (factRawSnap > 0) factSnap = Object.assign({}, factSnap, { rawCost: factRawSnap });
+        }
       }
       if (!factSnap || !(Number(factSnap.factCost) > 0)) {
         var packsE = P().packagesBynFromUCountsLocal_(card.packCounts || {});
@@ -3402,9 +3494,12 @@
       packagesByn: packagesByn,
       fracRates: price.fracs || fracRates()
     });
+    var factShow = q.fact || {};
+    // hot-fix: Сырьё в Экономике — фактический raw
+    if (factSum > 0) factShow = Object.assign({}, factShow, { rawCost: factSum });
     sh().openSheet({
       title: "Экономика",
-      html: econHtml(q.fact || {}, (res && res.lines) || [], "")
+      html: econHtml(factShow, (res && res.lines) || [], "")
     });
   }
 
@@ -3593,7 +3688,7 @@
     var nick = nickEl ? String(nickEl.value || "").trim() : "";
     if (!nick && enroll) nick = String(enroll.nick || "").replace(/^@+/, "").trim();
     var priced = retailWithPacks_(allItems());
-    var paid = priced.mode === "paid";
+    var paid = priced.mode === "paid" || priced.mode === "plus15";
     var payload = root.BoinyaOrderPayload;
     var orders = root.BoinyaOrders;
     if (!payload || !payload.retailOrderSnapshot || !orders || !orders.loadDeferred) return;
@@ -3605,6 +3700,9 @@
       dogCount: price.dogCount,
       activeDog: price.activeDog,
       retailPaidDelivery: paid,
+      // hot-fix: +15 в снимок, глобальный fee не трогаем
+      retailDeliveryFee: priced.mode === "plus15" ? 15 : undefined,
+      retailDelivery: price.retailDelivery,
       priceInput: priceInput
     }, eng());
     orders.loadDeferred(snap, "");

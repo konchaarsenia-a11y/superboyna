@@ -3310,9 +3310,19 @@ function crumbParentNameD1_(it) {
   return "";
 }
 
+function crumbUnitFromInfoD1_(info, wantFact) {
+  if (!info) return 0;
+  // hot-fix: факт крошки — factUnitPrice; в цене — unitPrice
+  if (wantFact && info.factUnitPrice != null && Number(info.factUnitPrice) > 0) {
+    return Number(info.factUnitPrice);
+  }
+  return Number(info.unitPrice != null ? info.unitPrice : info.per100) || 0;
+}
+
 function crumbRawCostD1_(it, costs, val, opts) {
   var sources = it && it.sources;
   opts = opts || {};
+  var wantFact = !!(opts.fact || opts.useFact);
   if (sources && sources.length) {
     var ratios = it.ratio || [];
     var rsum = 0;
@@ -3323,7 +3333,7 @@ function crumbRawCostD1_(it, costs, val, opts) {
       var src = sources[si] || {};
       var g = val * ((Number(ratios[si]) || 1) / rsum);
       var info = lookupPpCostInfoD1_(costs, src.name || src.main, src.sub || "", opts.zeroKeys);
-      var unit = info ? Number(info.unitPrice != null ? info.unitPrice : info.per100) || 0 : 0;
+      var unit = crumbUnitFromInfoD1_(info, wantFact);
       sum += (g / 100) * unit;
     }
     return Math.round(sum * 100) / 100;
@@ -3331,7 +3341,7 @@ function crumbRawCostD1_(it, costs, val, opts) {
   var parent = crumbParentNameD1_(it);
   if (!parent) return 0;
   var parentInfo = lookupPpCostInfoD1_(costs, parent, "", opts.zeroKeys);
-  var parentUnit = parentInfo ? Number(parentInfo.unitPrice != null ? parentInfo.unitPrice : parentInfo.per100) || 0 : 0;
+  var parentUnit = crumbUnitFromInfoD1_(parentInfo, wantFact);
   if (!(parentUnit > 0)) return 0;
   return Math.round((val / 100) * parentUnit * 100) / 100;
 }
@@ -31175,7 +31185,7 @@ function fracGridWordD1_(main, sub) {
   return "";
 }
 
-function fracGridPer100D1_(name, sub, val) {
+function fracGridPer100D1_(name, sub, val, map) {
   const raw = igNormD1_(name);
   const fu = igNormD1_(sub);
   if (!raw || !fu || /КРОШК/.test(raw) || /КРОШК/.test(fu)) return null;
@@ -31209,6 +31219,12 @@ function fracGridPer100D1_(name, sub, val) {
     else if ((raw === "МЯСНЫЕ ЛОМТИКИ" || raw === "ГОВЯДИНА") && fine) per = 17;
   }
   if (per == null) return null;
+  // hot-fix: saved map first; hardcoded grid — fallback
+  if (map) {
+    const k = String(name || "").trim() + "|" + String(sub || "").trim();
+    const info = map[k];
+    if (info && info.per100 != null && isFinite(Number(info.per100))) per = Number(info.per100);
+  }
   const v = Number(val) || 0;
   if (!(v > 0)) return { cost: 0, per: per, found: true };
   return { cost: Math.round((v / 100) * per * 100) / 100, per: per, found: true };
@@ -31225,7 +31241,7 @@ function gbShownName_(it) {
 }
 
 function retailLineCostD1_(map, name, sub, val, cat) {
-  const grid = fracGridPer100D1_(name, sub, val);
+  const grid = fracGridPer100D1_(name, sub, val, map);
   if (grid) return grid;
   const ig = igRetailAlignD1_(map, name, sub, val);
   if (ig) return ig;
@@ -32595,10 +32611,12 @@ async function migratePpToRaw26SchemeD1_(params, env, ctx) {
     }
   }
   let retailGoods = 0;
+  let retailDel = null;
   try {
     const retailSnap = await ensureRetailPricesSnap_(env, ctx);
     if (retailSnap && Array.isArray(retailSnap.items)) {
       retailGoods = retailGoodsBynFromBasketD1_(retailMapFromItemsD1_(retailSnap.items), basket);
+      retailDel = retailSnap.delivery || null;
     }
   } catch (eR) {}
   if (!(retailGoods > 0)) {
@@ -32622,7 +32640,8 @@ async function migratePpToRaw26SchemeD1_(params, env, ctx) {
     packOpt,
     "RAW26",
     lines,
-    retailGoods
+    retailGoods,
+    retailDel
   );
   let wishes = stampPpSchemeIntoWishesD1_(local.wishes || "", "RAW26");
   wishes = stampPpCoefIntoWishesD1_(wishes, PP_RAW26_COEF_DEFAULT_D1_);
@@ -34063,12 +34082,17 @@ function raw26OfferCleanBynD1_(clientPrice, raw, recover, packagesByn, deliverie
 }
 
 /** База капа = розница в тексте клиенту: товар + доставка прайса, если R/N < 80. R=0 → 0. */
-function raw26RetailCapBaseD1_(retailGoods, deliveriesN) {
+function raw26RetailCapBaseD1_(retailGoods, deliveriesN, feeOpt, freeFromOpt) {
   const r = Number(retailGoods);
   if (!isFinite(r) || r <= 0) return 0;
   const n = Math.max(1, Number(deliveriesN) || 1);
   const per = r / n;
-  const delivery = per < PP_RAW26_RETAIL_FREE_FROM_D1_ ? PP_RAW26_RETAIL_DELIVERY_PER_D1_ * n : 0;
+  const feeN = Number(feeOpt);
+  const freeN = Number(freeFromOpt);
+  // hot-fix: saved fee/freeFrom; 0 валиден, не хард 9/80
+  const fee = isFinite(feeN) ? feeN : PP_RAW26_RETAIL_DELIVERY_PER_D1_;
+  const freeFrom = isFinite(freeN) ? freeN : PP_RAW26_RETAIL_FREE_FROM_D1_;
+  const delivery = per < freeFrom ? fee * n : 0;
   return Math.round((r + delivery) * 100) / 100;
 }
 
@@ -34123,9 +34147,11 @@ function computePpFactFromCostD1_(
   packCountsOpt,
   schemeOpt,
   linesOpt,
-  retailGoodsOpt
+  retailGoodsOpt,
+  retailDelOpt
 ) {
-  const scheme = normalizePpSchemeD1_(schemeOpt) || "LEGACY";
+  // hot-fix: calc только RAW26; карточки/D1 цены не пишем
+  const scheme = "RAW26";
   const n = monthDeliveriesN_(deliveriesN);
   let coef = Number(coefIn);
   const pc =
@@ -34140,6 +34166,19 @@ function computePpFactFromCostD1_(
   const packagesByn = packagesBynFromUCountsD1_(pc);
   const fracMark = dressuraFractionMarkupFromBasketD1_(basket);
   const raw = Number(costSum) || 0;
+  // hot-fix: чистое от фактического сырья, не себеса в цене
+  let factRaw = raw;
+  if (linesOpt && linesOpt.length) {
+    let fr = 0;
+    let hasFr = false;
+    for (let li = 0; li < linesOpt.length; li++) {
+      if (linesOpt[li] && linesOpt[li].factCost != null && isFinite(Number(linesOpt[li].factCost))) {
+        hasFr = true;
+        fr += Number(linesOpt[li].factCost) || 0;
+      }
+    }
+    if (hasFr) factRaw = Math.round(fr * 100) / 100;
+  }
   let out;
   if (scheme === "RAW26") {
     if (!isFinite(coef) || coef <= 0) coef = PP_RAW26_COEF_DEFAULT_D1_;
@@ -34150,7 +34189,8 @@ function computePpFactFromCostD1_(
       retailGoodsOpt != null && retailGoodsOpt !== ""
         ? Number(retailGoodsOpt)
         : 0;
-    const retailCapBase = raw26RetailCapBaseD1_(retailGoods, n);
+    const del = retailDelOpt || {};
+    const retailCapBase = raw26RetailCapBaseD1_(retailGoods, n, del.fee, del.freeFrom);
     const capAt = retailCapBase > 0
       ? Math.round(retailCapBase * PP_RAW26_RETAIL_CAP_D1_ * 100) / 100
       : 0;
@@ -34191,8 +34231,8 @@ function computePpFactFromCostD1_(
       factAfterCap: alloc.factCost,
       capCutByn: Math.round((factBefore - alloc.factCost) * 100) / 100,
       capCutFrom: cutParts.join("+"),
-      cleanBeforeCap: raw26OfferCleanBynD1_(factBefore, raw, recover, packagesByn, n),
-      cleanAfterCap: raw26OfferCleanBynD1_(alloc.factCost, raw, recover, alloc.packagesByn, n)
+      cleanBeforeCap: raw26OfferCleanBynD1_(factBefore, factRaw, recover, packagesByn, n),
+      cleanAfterCap: raw26OfferCleanBynD1_(alloc.factCost, factRaw, recover, alloc.packagesByn, n)
     };
   } else {
     if (!isFinite(coef) || coef <= 0) coef = PP_LEGACY_COEF_DEFAULT_D1_;
@@ -34619,23 +34659,26 @@ function buildPpLinesFromCostsD1_(basket, costs, opts) {
     if (!name || val <= 0) continue;
     if (isGramCrumbLineD1_(it)) {
       const crumbCost = crumbRawCostD1_(it, costs, val, opts);
+      // hot-fix: факт крошки от фактического сырья
+      const crumbFact = crumbRawCostD1_(it, costs, val, Object.assign({}, opts, { fact: true }));
       totalCost += crumbCost;
-      totalFactCost += crumbCost;
+      totalFactCost += crumbFact;
       const parentUnit = val > 0 ? Math.round((crumbCost / val) * 10000) / 100 : 0;
+      const factParentUnit = val > 0 ? Math.round((crumbFact / val) * 10000) / 100 : 0;
       lines.push({
         name: name,
         sub: sub,
         val: val,
         per100: parentUnit,
         unitPrice: parentUnit,
-        factUnitPrice: parentUnit,
+        factUnitPrice: factParentUnit,
         piece: false,
         cat: "crumb",
         crumbKind: it.crumbKind || "",
         sources: Array.isArray(it.sources) ? it.sources : [],
         ratio: Array.isArray(it.ratio) ? it.ratio : [],
         cost: Math.round(crumbCost * 100) / 100,
-        factCost: Math.round(crumbCost * 100) / 100
+        factCost: Math.round(crumbFact * 100) / 100
       });
       continue;
     }
@@ -34734,21 +34777,17 @@ async function calcPpFactFromD1Costs_(params, env, ctx, costs, opts) {
     };
   }
   if (built.missing > 0 || !built.lines.length) return null;
-  /* v2: одна формула RAW26; LEGACY не используем (карточки не переписываем). */
-  const schemeFact = v2
-    ? "RAW26"
-    : resolvePpSchemeD1_({
-        scheme: params.scheme,
-        wishes: params.wishes,
-        forNew: params.forNew === true || params.forNew === "1" || params.forNew === 1
-      });
+  /* hot-fix: calc только RAW26; карточки не переписываем. */
+  const schemeFact = "RAW26";
   const coefIn = params.coef != null && params.coef !== "" ? params.coef : null;
   const packOpt = parsePackCountsParamD1_(params);
   let retailGoods = 0;
+  let retailDel = null;
   try {
     const retailSnap = await ensureRetailPricesSnap_(env, ctx);
     if (retailSnap && Array.isArray(retailSnap.items) && retailSnap.items.length) {
       retailGoods = retailGoodsBynFromBasketD1_(retailMapFromItemsD1_(retailSnap.items), basket);
+      retailDel = retailSnap.delivery || null;
     }
   } catch (eR) {}
   const fact = computePpFactFromCostD1_(
@@ -34759,7 +34798,8 @@ async function calcPpFactFromD1Costs_(params, env, ctx, costs, opts) {
     packOpt,
     schemeFact,
     built.lines,
-    retailGoods
+    retailGoods,
+    retailDel
   );
   const ok = {
     status: "success",
@@ -34853,32 +34893,15 @@ async function calcPricePpD1_(params, env, ctx) {
     String((params && params.force) || "") === "1" ||
     (params && (params.force === true || params.force === 1));
   const v2Live = await isPriceCanonV2Live_(env);
-  /* Вкладка Расчёт / calcPrice без явной схемы — новые → RAW26 после cutoff.
-   * v2: всегда RAW26 (LEGACY убран из расчёта; карточки не трогаем). */
-  if (v2Live) {
-    params.forNew = 1;
-    params.scheme = "RAW26";
-  } else if (
-    (params.forNew == null || params.forNew === "") &&
-    !normalizePpSchemeD1_(params.scheme) &&
-    !parsePpSchemeFromWishesD1_(params.wishes)
-  ) {
-    params.forNew = 1;
-  }
+  /* hot-fix: calc только RAW26 (LEGACY убран из расчёта; карточки не трогаем). */
+  params.forNew = 1;
+  params.scheme = "RAW26";
   const wantFact =
     params.fullFact === true ||
     params.fullFact === "1" ||
     params.fullFact === 1 ||
     !!(params.deliveriesN || params.deliveries);
-  const schemeHint = v2Live
-    ? "RAW26"
-    : resolvePpSchemeD1_({
-        scheme: params.scheme,
-        wishes: params.wishes,
-        forNew: params.forNew === true || params.forNew === "1" || params.forNew === 1
-      });
-  const refMarkup =
-    schemeHint === "RAW26" ? PP_RAW26_COEF_DEFAULT_D1_ : PP_LEGACY_COEF_DEFAULT_D1_;
+  const refMarkup = PP_RAW26_COEF_DEFAULT_D1_;
   if (!force && v2Live) {
     const basket = parseBasketParamD1_(params);
     const costsLive = await costsForCalcD1_(env, {}, params);
@@ -35048,8 +35071,11 @@ async function calcPriceRetailD1_(params, env, ctx) {
   rTotal = Math.round(rTotal * 100) / 100;
   const rN = Math.max(1, Number(params.deliveriesN) || 1);
   const rPer = rTotal / rN;
-  const fee = Number(del.fee) || 9;
-  const freeFrom = Number(del.freeFrom) || 80;
+  const feeN = Number(del.fee);
+  const freeN = Number(del.freeFrom);
+  // hot-fix: fee/freeFrom=0 валидны
+  const fee = isFinite(feeN) ? feeN : 9;
+  const freeFrom = isFinite(freeN) ? freeN : 80;
   let rDelivTimes = 0;
   if (rTotal > 0) {
     for (let rdi = 0; rdi < rN; rdi++) {
@@ -38325,8 +38351,9 @@ async function partnerSyncOrdersRowStatus_(env, partnerOrderId, st) {
   if (!env || !env.DB || !partnerOrderId) return;
   const poId = String(partnerOrderId).trim();
   const now = new Date().toISOString();
-  const closed = st === "delivered" || st === "cancelled" || st === "canceled";
-  if (!closed) return;
+  const cancelled = st === "cancelled" || st === "canceled";
+  // hot-fix: delivered остаётся active — статистика считает выручку партнёра
+  if (!cancelled) return;
   try {
     await env.DB.prepare(
       "UPDATE orders SET status = 'deleted', updated_at = ? WHERE id = ? AND status = 'active'"
@@ -43836,10 +43863,13 @@ async function stageNSurvey_(env, opts) {
   const nowDate = stageNNow_(opts.now);
   const send = !!opts.send;
   const dayKey = nowDate.toISOString().slice(0, 10);
-  const sentKey = "bp_survey_remind_" + dayKey;
+  // hot-fix: persist без дневного ключа — иначе JSON circular + ежедневный resend
+  const sentKey = "bp_survey_remind_sent";
   let already = (await getSnapRaw_(env, sentKey)) || {};
-  if (already && already.map) already = already.map;
+  if (already && already.map && typeof already.map === "object" && !Array.isArray(already.map)) already = already.map;
   if (!already || typeof already !== "object" || Array.isArray(already)) already = {};
+  if (already.map) delete already.map;
+  if (already.day) delete already.day;
   const snap = (await getSnapRaw_(env, "listSurvey")) || { items: [] };
   const items = Array.isArray(snap.items) ? snap.items : [];
   /* GB-42 п.19: автоопросники читают listTemplates с фильтром kind=survey. */
@@ -43907,10 +43937,12 @@ async function stageNSurvey_(env, opts) {
     }
     /* t516u-clients #10: без БП2/ФИНАЛ; кнопки выбора ПП / 2-я неделя / отказ. */
     const kindRaw = String(obj.kind || obj.templateId || "").toLowerCase();
-    const phase = /week2|w2/.test(kindRaw) ? "week2" : "week1";
-    const kindKey = phase === "week2" ? "survey_week2" : "survey_week1";
-    const kindLabel = phase === "week2" ? "БП · 2-я неделя" : "БП · 1-я неделя";
-    const body = stageNSurveyBody_(templates, obj.templateId || (phase === "week2" ? "survey_final" : "survey_bp2"), nick) ||
+    const isFinal = /final/.test(kindRaw);
+    // hot-fix: survey_final / kind=final — не week1
+    const isWeek2 = isFinal || /week2|w2/.test(kindRaw);
+    const kindKey = isFinal ? "survey_final" : (isWeek2 ? "survey_week2" : "survey_week1");
+    const kindLabel = isWeek2 ? "БП · 2-я неделя" : "БП · 1-я неделя";
+    const body = stageNSurveyBody_(templates, obj.templateId || (isWeek2 ? "survey_final" : "survey_bp2"), nick) ||
       ("Опросник для " + nick + ": выбери исход ниже.");
     const text =
       "📋 Опросник · " + kindLabel + "\n" +
@@ -43937,28 +43969,33 @@ async function stageNSurvey_(env, opts) {
       let markup = null;
       if (obj.id) {
         const sid = String(obj.id).slice(0, 40);
-        const rows = phase === "week2"
+        const rows = isWeek2
           ? [[{ text: "→ ПП", callback_data: ("svchoice:" + sid + ":pp").slice(0, 64) },
               { text: "Отказ", callback_data: ("svchoice:" + sid + ":refuse").slice(0, 64) }]]
           : [[{ text: "→ ПП", callback_data: ("svchoice:" + sid + ":pp").slice(0, 64) },
               { text: "2-я нед.", callback_data: ("svchoice:" + sid + ":week2").slice(0, 64) }],
              [{ text: "Отказ", callback_data: ("svchoice:" + sid + ":refuse").slice(0, 64) },
               { text: "✅ Отправлено", callback_data: ("svsent:" + sid).slice(0, 64) }]];
-        if (phase === "week2") {
+        if (isWeek2) {
           rows.push([{ text: "✅ Отправлено", callback_data: ("svsent:" + sid).slice(0, 64) }]);
         }
         markup = { inline_keyboard: rows };
       }
       try { await telegramSendTextWorker_(env, to, text, markup); } catch (eSend) {}
     }
-    if (any && send && (st === "planned" || st === "due" || st === "open")) {
-      obj.status = "due";
+    if (any && send) {
+      // hot-fix: sentAt — не слать снова на следующий день
+      obj.sentAt = nowDate.toISOString();
       obj.updatedAt = nowDate.toISOString();
+      if (st === "planned" || st === "due" || st === "open") obj.status = "due";
       changedSurvey = true;
     }
   }
   if (send) {
-    try { await putSnap_(env, sentKey, Object.assign({}, already, { map: already, day: dayKey })); } catch (eSave) {}
+    try {
+      const mapCopy = Object.assign({}, already);
+      await putSnap_(env, sentKey, { map: mapCopy, day: dayKey });
+    } catch (eSave) {}
     if (changedSurvey) {
       try { await putSnap_(env, "listSurvey", snap); } catch (eSv) {}
     }

@@ -57,7 +57,18 @@ test("текст клиенту без строки доставки, итог �
   assert.doesNotMatch(msgPaid, /Доставка/);
   assert.doesNotMatch(msgFree, /Доставка/);
   assert.notEqual(msgPaid, msgFree);
-  assert.match(src, /Платная доставка/);
-  assert.match(src, /Без доставки/);
+  assert.match(src, /data-v="free">Нет/);
+  assert.match(src, /data-v="plus15">\+15/);
   assert.match(src, /price\.retailDelivery = ""/);
+});
+
+test("hot-fix: +15 в итоге, текст и маржа; глобальный fee не 15", () => {
+  const plus = choice(E, small, "plus15");
+  assert.equal(plus.mode, "plus15");
+  assert.equal(plus.delivery, 15);
+  assert.equal(plus.note, "+15 р");
+  assert.equal(plus.total, Math.round((plus.goods + 15) * 100) / 100);
+  const msg = P.composeRetailClientMessage(small, plus.total, "");
+  assert.notEqual(msg, P.composeRetailClientMessage(small, choice(E, small, "paid").total, ""));
+  assert.equal(E.PRICE_RETAIL_DELIVERY_BYN(), 9);
 });

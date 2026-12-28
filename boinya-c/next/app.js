@@ -407,6 +407,12 @@
   function render() {
     if (route.tab !== "production" && prod() && prod().pauseBackground) prod().pauseBackground();
     if (route.tab !== "goals" && goalsMod() && goalsMod().leave) goalsMod().leave();
+    // hot-fix: leave people/templates при уходе — запоздавший load не рисует поверх Ещё
+    var onPeople =
+      route.tab === "more" &&
+      (moreView === "people" || moreView === "staff" || moreView === "settings");
+    if (!onPeople && people() && people().leave) people().leave();
+    if (!(route.tab === "more" && moreView === "templates") && tpl() && tpl().leave) tpl().leave();
     if (!access) return;
     if (q().get("shot") === "states") { paintStates(); return; }
     if (ax().isSimple(access) && route.tab !== "goals" && route.tab !== "more") {
@@ -662,12 +668,75 @@
     try { await tasksMod().refresh(); } catch (e) { tasksN = 0; }
   }
 
+  /* hot-fix: тексты «?» — ключ = data-help */
+  var HELP_DICT = {
+    "rp-price": "Рабочие цены для новых расчётов и заказов. Уже сохранённые заказы (orderPrice) не меняются.",
+    "rp-add": "Позиция допишется к прайсу и появится в заказе. Уже сохранённые заказы не меняются.",
+    "rc-canon": "Единый канон D1 (sku_id). Google-книга прайса на расчёт не влияет. Новая версия — с даты; карточки не переписываем.",
+    "rc-how": "Граммы: BYN/кг + усушка % → 100 г. Штуки: BYN/кг + среднее шт/кг → себес/шт. «Сохранить всё» пишет только факт. «Перенести в цену» копирует факт → себес в цене. «Обновить прайс» — от себеса в цене.",
+    "rc-row": "В коде — запасной себес. Факт — что сохранили. В цене — база прайса. % — интерес розницы к факту. Версии — история с дат. Партия — сверка шт/кг.",
+    "p-payreq": "Текст копируется кнопкой «Отправить реквизиты» у платящих клиентов. Подставьте сумму плейсхолдером {amount}.",
+    "p-wh": "Точка выезда курьера: название и адрес, остатки склада не делятся.",
+    "p-wage": "Кто режет и собирает, и кто курьер. Месяц сразу показывает назначения и сумму.",
+    "p-cutprep": "Что подготовить к ближайшей нарезке. Уходит задачей роли склада, без Telegram.",
+    "st-main-pct": "Проценты справа показывают, насколько сумма отличается от этого отрезка.",
+    "st-main-trip": "Поездка входит, если стоит «отвёз» или есть трек почты. Заказ партнёра входит и без галочки. В его оборот — цена больше нуля.",
+    "st-pp": "ПП, цена один раз на слоте с оплатой, и только если эта доставка отвезена.",
+    "st-partner": "Заказ партнёра входит и без галочки «отвёз». В деньги — только цена больше нуля.",
+    "st-bills": "Статистика ничего не вводит. Суммы приходят со страницы «Расходы» во вкладке «Цели». Пустая статья значит не введено и в чистое не входит.",
+    "st-delivery-rest": "0,60 на доставку уже внутри валовой маржи, второй раз не прибавляется.",
+    "st-ads": "Реклама за месяц статистики. Сумма вычитается из прибыли после налога.",
+    "st-wage": "ЗП из нарезки/сборки по дням и 4 BYN на каждую отвезено доставку курьеру. Уже внутри себестоимости, в прибыль второй раз не входит.",
+    "st-bp": "Бесплатная проба. Чистые = выручка минус себестоимость всех отвезено доставок перешедшего, за месяц и за всё время. Окупаемость = чистые минус БП тех, кто не перешёл.",
+    "st-intro": "Поездки из D1: «отвёз» или трек. Партнёр в обороте, если цена больше нуля.",
+    "st-range": "Период любой длины, включая будущие записи. На экране те же полки и сравнение с прошлым отрезком такой же длины.",
+    "tpl-cards": "Выбери категорию, затем позицию — откроется краткая карточка.",
+    "tpl-note": "«Примечание» копирует отдельный текст для клиента (не входит в основное описание)."
+  };
+
+  function openNxHelp(node) {
+    var key = (node && node.getAttribute && node.getAttribute("data-help")) || "";
+    var extra = (node && node.getAttribute && node.getAttribute("data-help-extra")) || "";
+    var text = HELP_DICT[key] || "";
+    if (!text && !extra) {
+      sh().toast("Нет справки");
+      return;
+    }
+    var html = "";
+    if (text) html += '<p style="margin:0 0 12px;white-space:pre-wrap">' + sh().esc(text) + "</p>";
+    if (extra) html += '<p class="b-note" style="white-space:pre-wrap;margin:0 0 12px">' + sh().esc(extra) + "</p>";
+    if (key === "rc-row" && node.getAttribute("data-help-batch") === "1") {
+      var sku = sh().esc(node.getAttribute("data-sku") || "");
+      var skuId = sh().esc(node.getAttribute("data-sku-id") || "");
+      html +=
+        '<div style="width:100%;display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;align-items:flex-start">' +
+        '<label class="b-field" style="width:72px;flex:none"><input class="b-field__input" inputmode="decimal" data-rc-sku="' + sku + '" data-rc-field="batchKg" placeholder="парт.кг"></label>' +
+        '<label class="b-field" style="width:64px;flex:none"><input class="b-field__input" inputmode="decimal" data-rc-sku="' + sku + '" data-rc-field="batchWeight" placeholder="вес"></label>' +
+        '<label class="b-field" style="width:64px;flex:none"><input class="b-field__input" inputmode="decimal" data-rc-sku="' + sku + '" data-rc-field="batchPcs" placeholder="шт"></label>' +
+        '<span class="b-note rc-bout" data-rc-bout="' + sku + '" style="min-width:72px;padding-top:10px">партия: <b>—</b></span>' +
+        '<button type="button" class="b-btn b-btn--sec b-btn--sm" data-act="rc-batch" data-sku="' + sku + '" data-sku-id="' + skuId + '">Партия</button>' +
+        "</div>";
+    }
+    sh().openSheet({ title: "Справка", html: html });
+  }
+
   function onAct(act, node, ev) {
+    // hot-fix: «?» открывает шит из HELP_DICT
+    if (act === "nx-help") { openNxHelp(node); return; }
     if (act === "nav") {
       if (suppressNav) { suppressNav = false; return; }
       priceView = "";
       priceFrom = null;
-      route.tab = node.getAttribute("data-tab");
+      var nextTab = node.getAttribute("data-tab");
+      // hot-fix: повторный тап «Ещё» сбрасывает подэкран в список Ещё
+      if (nextTab === "more" && route.tab === "more" && moreView) {
+        moreView = "";
+        route.seg = "";
+        sh().resetScroll();
+        render();
+        return;
+      }
+      route.tab = nextTab;
       route.seg = "";
       if (route.tab !== "more") moreView = "";
       ensureSeg();
@@ -1144,6 +1213,28 @@
     };
     sh().mount(document.getElementById("app"));
     sh().setHandler(onAct);
+    // hot-fix: --nx-vh после сворачивания/смены вкладки — без чёрной полосы
+    function syncNxVh_() {
+      try {
+        var ae = document.activeElement;
+        var tag = ae && String(ae.tagName || "").toUpperCase();
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        var tgH = 0;
+        try {
+          var raw = getComputedStyle(document.documentElement).getPropertyValue("--tg-viewport-stable-height").trim();
+          tgH = parseFloat(raw) || 0;
+        } catch (eTg) {}
+        var wh = Number(window.innerHeight) || 0;
+        if (!wh) return;
+        if (!tgH || tgH < wh * 0.85) {
+          document.documentElement.style.setProperty("--nx-vh", wh + "px");
+        } else {
+          document.documentElement.style.setProperty("--nx-vh", tgH + "px");
+        }
+        var main = document.getElementById("nxMain");
+        if (main) void main.offsetHeight;
+      } catch (eVh) {}
+    }
     try {
       var tg = root.Telegram && root.Telegram.WebApp;
       if (tg) {
@@ -1161,17 +1252,21 @@
             if (ev && ev.isStateStable === false) return;
             lockSwipes();
             if (sh().syncKeyboard) sh().syncKeyboard();
+            syncNxVh_();
           });
-          tg.onEvent("fullscreenChanged", function () { lockSwipes(); });
+          tg.onEvent("fullscreenChanged", function () { lockSwipes(); syncNxVh_(); });
         }
       }
       if (root.__boinyaApplyScheme) root.__boinyaApplyScheme();
+      syncNxVh_();
     } catch (e) {}
     document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) syncNxVh_();
       if (!prod() || !prod().pauseBackground) return;
       if (document.hidden) prod().pauseBackground();
       else if (route.tab === "production" && prod().resumeBackground) prod().resumeBackground();
     });
+    window.addEventListener("pageshow", function () { syncNxVh_(); });
     boot();
   }
 

@@ -222,10 +222,11 @@
       ? L().defaultPayRequisitesTemplate()
       : "Здравствуйте! К оплате {amount} BYN.\n\nРеквизиты для оплаты:\n[укажите реквизиты в Настройках]";
     var val = payReqTpl || def;
-    var html = '<p class="b-lbl" style="margin-top:16px">Реквизиты для курьера</p>';
+    // hot-fix: длинный b-note → ?
+    var html = '<p class="b-lbl" style="margin-top:16px">Реквизиты для курьера <button type="button" class="nx-help-btn" data-act="nx-help" data-help="p-payreq" aria-label="Справка">?</button></p>';
     html += '<article class="b-card">';
-    html += '<p class="b-note">Текст копируется кнопкой «Отправить реквизиты» у платящих клиентов. Подставьте сумму плейсхолдером <code>{amount}</code>.</p>';
-    html += '<label class="b-field"><span class="b-note">Шаблон сообщения</span>';
+    // hot-fix: b-field--area — textarea не режется по 48px
+    html += '<label class="b-field b-field--area"><span class="b-note">Шаблон сообщения</span>';
     html += '<textarea class="b-field__input" id="payReqTpl" rows="6" style="min-height:120px">' + esc(val) + "</textarea></label>";
     html += '<button type="button" class="b-btn b-btn--main" data-act="pay-req-save" style="margin-top:8px">Сохранить шаблон</button>';
     html += "</article>";
@@ -313,7 +314,8 @@
   }
 
   function warehousesHtml() {
-    var html = '<p class="b-lbl">Склады</p>';
+    // hot-fix: длинный b-note → ?
+    var html = '<p class="b-lbl">Склады <button type="button" class="nx-help-btn" data-act="nx-help" data-help="p-wh" aria-label="Справка">?</button></p>';
     if (!warehouses.length) html += '<p class="b-note">Складов пока нет, курьер видит Белецкого 10к2</p>';
     warehouses.forEach(function (w) {
       var dep = !!(w.departure || (whDeparture && String(whDeparture.id) === String(w.id)));
@@ -325,7 +327,6 @@
       html += '<button type="button" class="b-btn b-btn--danger b-btn--sm" data-act="wh-del" data-id="' + esc(w.id) + '">Удалить</button></article>';
     });
     html += '<button type="button" class="b-btn b-btn--sec" data-act="wh-add">+ Склад</button>';
-    html += '<p class="b-note">точка выезда курьера: название и адрес, остатки склада не делятся</p>';
     return html;
   }
 
@@ -355,8 +356,8 @@
     var wageNote = wageMode === "days"
       ? "Сумма по дням нарезки, каждому кто резал."
       : "Отдельной ЗП курьера в формуле нет. Сумма месяца у нарезчика-сборщика.";
-    return '<p class="b-lbl">Зарплата на производстве</p><article class="b-card">' +
-      '<p class="b-note">Кто режет и собирает, и кто курьер. Месяц сразу показывает назначения и сумму.</p>' +
+    // hot-fix: длинный b-note → ?
+    return '<p class="b-lbl">Зарплата на производстве <button type="button" class="nx-help-btn" data-act="nx-help" data-help="p-wage" aria-label="Справка">?</button></p><article class="b-card">' +
       '<p class="b-lbl">Месяц</p><label class="b-field"><input class="b-field__input" id="nxRoleMonth" type="month" value="' + esc(month) + '"></label>' +
       '<p class="b-lbl">Нарезчик-сборщик</p><label class="b-field"><select class="b-field__input" id="nxRoleCutter">' + opts(cutter) + "</select></label>" +
       '<p class="b-lbl">Курьер</p><label class="b-field"><select class="b-field__input" id="nxRoleCourier">' + opts(courier) + "</select></label>" +
@@ -470,8 +471,8 @@
   }
 
   function whMsgHtml() {
-    var html = '<p class="b-lbl">Сообщение складу</p><article class="b-card">';
-    html += '<p class="b-note">Что подготовить к ближайшей нарезке. Уходит задачей роли склада, без Telegram.</p>';
+    // hot-fix: длинный b-note → ?
+    var html = '<p class="b-lbl">Сообщение складу <button type="button" class="nx-help-btn" data-act="nx-help" data-help="p-cutprep" aria-label="Справка">?</button></p><article class="b-card">';
     if (!cutPrep.tried) html += '<p class="b-note">Считаю ближайшую нарезку…</p>';
     else if (!cutPrep.lines.length) html += '<p class="b-note">На ближайшие дни нарезки нет</p>';
     else {
@@ -480,7 +481,8 @@
         html += '<p class="b-note" style="color:var(--b-text)">' + esc(line) + "</p>";
       });
     }
-    html += '<p class="b-lbl">Комментарий</p><label class="b-field"><textarea class="b-field__input" id="nxWhMsg" rows="3">' + esc(whMsg) + "</textarea></label>";
+    // hot-fix: b-field--area — комментарий склада не режется по высоте
+    html += '<p class="b-lbl">Комментарий</p><label class="b-field b-field--area"><textarea class="b-field__input" id="nxWhMsg" rows="3">' + esc(whMsg) + "</textarea></label>";
     html += '<button type="button" class="b-btn b-btn--main" data-act="p-wh-send" style="margin-top:8px">Отправить складу</button></article>';
     return html;
   }
@@ -1100,5 +1102,10 @@
     else if (document.getElementById("whAddr")) show({ view: "settings", force: true });
   }
 
-  root.BoinyaPeople = { show: show, onAct: onAct, refreshQuiet: refreshQuiet, parseDepotCoords: parseDepotCoords };
+  // hot-fix: leave сбрасывает showGen — запоздавший load не рисует поверх Ещё
+  function leave() {
+    showGen++;
+  }
+
+  root.BoinyaPeople = { show: show, onAct: onAct, refreshQuiet: refreshQuiet, parseDepotCoords: parseDepotCoords, leave: leave };
 })(window);

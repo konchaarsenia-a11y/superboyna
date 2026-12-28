@@ -251,38 +251,39 @@
     var p = product(main);
     var fu = norm(sub);
     if (!p || !fu || isCrumbLine(main, sub)) return null;
-    if (p === "heart" && verySmall(fu)) return 15;
-    if (p === "lung") {
-      if (verySmall(fu)) return 14;
-      if (/^ЛОМТ/.test(fu) || /^ЦЕЛ/.test(fu)) return 9;
-      if (/^ПОЛОСК/.test(fu) || /ПАЛОЧ|ПАЛК/.test(fu)) return 10;
-      if (/^КРУП/.test(fu) || /^БОЛЬ/.test(fu)) return 11;
-      if (/^СРЕД/.test(fu) || (/КУБИК/.test(fu) && !/МЕЛК/.test(fu))) return 12;
-      if (/^МЕЛК/.test(fu) || (/КУБИК/.test(fu) && /МЕЛК/.test(fu))) return 13;
-      return null;
-    }
-    if (p === "lung-lamb") {
-      if (verySmall(fu)) return 20;
-      if (/^ЛОМТ/.test(fu) || /^ЦЕЛ/.test(fu)) return 16;
-      if (/^ПОЛОСК/.test(fu) || /ПАЛОЧ|ПАЛК/.test(fu)) return 17;
-      if (/^КРУП/.test(fu) || /^БОЛЬ/.test(fu)) return 18;
-      if (/^СРЕД/.test(fu) || (/КУБИК/.test(fu) && !/МЕЛК/.test(fu))) return 19;
-      if (/^МЕЛК/.test(fu) || (/КУБИК/.test(fu) && /МЕЛК/.test(fu))) return 20;
-      return null;
-    }
-    if (p === "liver" || p === "udder" || p === "testis" || p === "beef") {
+    var hard = null;
+    if (p === "heart" && verySmall(fu)) hard = 15;
+    else if (p === "lung") {
+      if (verySmall(fu)) hard = 14;
+      else if (/^ЛОМТ/.test(fu) || /^ЦЕЛ/.test(fu)) hard = 9;
+      else if (/^ПОЛОСК/.test(fu) || /ПАЛОЧ|ПАЛК/.test(fu)) hard = 10;
+      else if (/^КРУП/.test(fu) || /^БОЛЬ/.test(fu)) hard = 11;
+      else if (/^СРЕД/.test(fu) || (/КУБИК/.test(fu) && !/МЕЛК/.test(fu))) hard = 12;
+      else if (/^МЕЛК/.test(fu) || (/КУБИК/.test(fu) && /МЕЛК/.test(fu))) hard = 13;
+    } else if (p === "lung-lamb") {
+      if (verySmall(fu)) hard = 20;
+      else if (/^ЛОМТ/.test(fu) || /^ЦЕЛ/.test(fu)) hard = 16;
+      else if (/^ПОЛОСК/.test(fu) || /ПАЛОЧ|ПАЛК/.test(fu)) hard = 17;
+      else if (/^КРУП/.test(fu) || /^БОЛЬ/.test(fu)) hard = 18;
+      else if (/^СРЕД/.test(fu) || (/КУБИК/.test(fu) && !/МЕЛК/.test(fu))) hard = 19;
+      else if (/^МЕЛК/.test(fu) || (/КУБИК/.test(fu) && /МЕЛК/.test(fu))) hard = 20;
+    } else if (p === "liver" || p === "udder" || p === "testis" || p === "beef") {
       var coarse = /^КУСОЧК/.test(fu) && !/МЕЛК/.test(fu);
       var fine = /^МЕЛК/.test(fu);
-      if (p === "liver" && coarse) return 11;
-      if (p === "liver" && fine) return 12;
-      if (p === "udder" && coarse) return 10;
-      if (p === "udder" && fine) return 11;
-      if (p === "testis" && coarse) return 13;
-      if (p === "testis" && fine) return 14;
-      if (p === "beef" && coarse) return 16;
-      if (p === "beef" && fine) return 17;
+      if (p === "liver" && coarse) hard = 11;
+      else if (p === "liver" && fine) hard = 12;
+      else if (p === "udder" && coarse) hard = 10;
+      else if (p === "udder" && fine) hard = 11;
+      else if (p === "testis" && coarse) hard = 13;
+      else if (p === "testis" && fine) hard = 14;
+      else if (p === "beef" && coarse) hard = 16;
+      else if (p === "beef" && fine) hard = 17;
     }
-    return null;
+    if (hard == null) return null;
+    // hot-fix: saved map first; hardcoded grid — fallback
+    var saved = priceFromItems(savedItems, String(main || "").trim() + "|" + String(sub || "").trim(), null);
+    if (saved != null) return saved;
+    return hard;
   }
 
   function gridLine(name, sub, val) {

@@ -30,6 +30,10 @@
   function interestChipForPrice_(price, factCost) {
     var lib = interestLib();
     if (!lib || !lib.shortChip_) return "";
+    // hot-fix: нет себеса — не зелёные 100%
+    if (factCost == null || factCost === "" || !(Number(factCost) > 0)) {
+      return '<span class="nx-interest-chip nx-interest-chip--none">нет себеса</span>';
+    }
     return lib.shortChip_(price, factCost, esc);
   }
 
@@ -73,8 +77,8 @@
       '<button type="button" class="nx-link" data-act="more-back">← Ещё</button>' +
       segBar() +
       '<div class="b-card">' +
-        '<p class="b-lbl" style="margin-top:0">Прайс розницы</p>' +
-        '<p class="b-note">Рабочие цены для новых расчётов и заказов. Уже сохранённые заказы (orderPrice) не меняются.</p>' +
+        /* hot-fix: длинный b-note → ? */
+        '<p class="b-lbl" style="margin-top:0">Прайс розницы <button type="button" class="nx-help-btn" data-act="nx-help" data-help="rp-price" aria-label="Справка">?</button></p>' +
         '<div class="nx-pair" style="margin-top:12px">' +
           '<div><p class="b-note">Доставка BYN</p><label class="b-field"><input class="b-field__input" type="number" id="retailPriceFeeInput" step="1" min="0" placeholder="9"></label></div>' +
           '<div><p class="b-note">Бесплатно от</p><label class="b-field"><input class="b-field__input" type="number" id="retailPriceFreeFromInput" step="1" min="0" placeholder="80"></label></div>' +
@@ -126,8 +130,8 @@
     sh().openSheet({
       title: "Добавить позицию",
       id: "price-add",
-      html: '<p class="b-note">Позиция допишется к прайсу и появится в заказе. Уже сохранённые заказы не меняются.</p>' +
-        '<p class="b-lbl">Название</p><label class="b-field"><input class="b-field__input" id="rpNewName" placeholder="Например, УТКА"></label>' +
+      html: /* hot-fix: длинный b-note → ? */
+        '<p class="b-lbl" style="margin-top:0">Название <button type="button" class="nx-help-btn" data-act="nx-help" data-help="rp-add" aria-label="Справка">?</button></p><label class="b-field"><input class="b-field__input" id="rpNewName" placeholder="Например, УТКА"></label>' +
         '<p class="b-lbl">Категория</p><div class="b-chips" id="rpNewCats">' + chips + "</div>" +
         '<p class="b-lbl">Фракции</p><label class="b-field"><input class="b-field__input" id="rpNewFractions" placeholder="Среднее, Мелкое"></label>' +
         '<p class="b-note">Несколько через запятую. Если фракций нет, оставьте пустым.</p>' +
@@ -690,7 +694,8 @@
         : ("в коде " + it.builtin);
       if (it.fracLabel) builtin += " · " + it.fracLabel + (it.share != null ? (" ×" + it.share) : "");
       var inputs;
-      var batchBlock = "";
+      var avgNote = "";
+      var batHist = "";
       var famAttrs = (it.family
         ? (' data-rc-family="' + esc(it.family) + '" data-rc-share="' + esc(String(it.share == null ? "" : it.share)) + '"' +
           (it.top ? ' data-rc-top="1"' : ""))
@@ -705,8 +710,8 @@
         if (it.lastBatchCost != null) hintParts.push("партия " + it.lastBatchCost + "/шт");
         if (it.batchAvg != null) hintParts.push("ср. партий " + it.batchAvg);
         if (it.top) hintParts.push("высшая: шт/кг нижних = это ÷ доля");
-        var avgNote = hintParts.join(" · ");
-        var batHist = (it.batches || []).map(function (b) {
+        avgNote = hintParts.join(" · ");
+        batHist = (it.batches || []).map(function (b) {
           return String(b.batchDate || "").slice(0, 10) + " · " + b.costPiece + "/шт (" + b.costKg + "×" + b.weightKg + "/" + b.pieces + ")";
         }).join("; ");
         inputs =
@@ -715,17 +720,6 @@
           '<span class="b-note rc-pout" data-rc-pout="' + esc(it.sku) + '" style="min-width:72px;padding-top:10px">шт: <b>' + esc(piecePreview || "—") + "</b></span>" +
           /* t496: без «Внести» — только «Сохранить всё». */
           '<label class="b-field" style="width:138px;flex:none"><input class="b-field__input" type="date" data-rc-sku="' + esc(it.sku) + '" data-rc-field="from" value="' + esc(String(it.effectiveFrom || today).slice(0, 10)) + '"></label>';
-        batchBlock =
-          '<div class="b-note" style="width:100%;margin:4px 0 0">' + esc(avgNote) +
-          (batHist ? " · " + esc(batHist) : "") +
-          '</div>' +
-          '<div style="width:100%;display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;align-items:flex-start">' +
-          '<label class="b-field" style="width:72px;flex:none"><input class="b-field__input" inputmode="decimal" data-rc-sku="' + esc(it.sku) + '" data-rc-field="batchKg" placeholder="парт.кг"></label>' +
-          '<label class="b-field" style="width:64px;flex:none"><input class="b-field__input" inputmode="decimal" data-rc-sku="' + esc(it.sku) + '" data-rc-field="batchWeight" placeholder="вес"></label>' +
-          '<label class="b-field" style="width:64px;flex:none"><input class="b-field__input" inputmode="decimal" data-rc-sku="' + esc(it.sku) + '" data-rc-field="batchPcs" placeholder="шт"></label>' +
-          '<span class="b-note rc-bout" data-rc-bout="' + esc(it.sku) + '" style="min-width:72px;padding-top:10px">партия: <b>—</b></span>' +
-          '<button type="button" class="b-btn b-btn--sec b-btn--sm" data-act="rc-batch" data-sku="' + esc(it.sku) + '" data-sku-id="' + esc(it.skuId || "") + '">Партия</button>' +
-          "</div>";
       } else {
         /* raw-kg-shrink: граммы — цена/кг + усушка%; себес100 рядом (считается). */
         var preview = kgVal !== "" && pctVal !== "" ? cost100FromKgShrinkUi_(kgVal, pctVal) : costVal;
@@ -757,21 +751,30 @@
         '" data-will="' +
         esc(String(factC == null ? "" : factC)) +
         '">Перенести в цену</button>';
-      return '<div class="nx-line" style="align-items:flex-start;flex-wrap:wrap" data-rc-row="' + esc(it.sku) + '" data-rc-piece="' + (piece ? "1" : "0") + '" data-rc-sku-id="' + esc(it.skuId || "") + '"' + famAttrs + ">" +
-        '<div class="b-grow"><b>' + esc(it.sku) + '</b><div class="b-note">' + esc(builtin) + (piece ? " · шт" : " · г") + "</div>" +
-        '<div class="b-note">' + esc(dual) + (chip ? " · " : "") + chip + "</div>" +
-        (hist ? '<div class="b-note">версии: ' + esc(hist) + "</div>" : "") +
-        '<div style="margin-top:4px">' + promoteBtn + "</div>" +
-        "</div>" +
+      /* hot-fix: в коде / факт / % / версии / партия — в шит «?» */
+      var extraBits = [builtin + (piece ? " · шт" : " · г"), dual];
+      var chipText = chip ? String(chip).replace(/<[^>]+>/g, "") : "";
+      if (chipText) extraBits.push(chipText);
+      if (hist) extraBits.push("версии: " + hist);
+      if (avgNote) extraBits.push(avgNote);
+      if (batHist) extraBits.push(batHist);
+      var helpBtn =
+        '<button type="button" class="nx-help-btn" data-act="nx-help" data-help="rc-row" data-help-extra="' + esc(extraBits.join("\n")) + '"' +
+        (piece ? ' data-help-batch="1" data-sku="' + esc(it.sku) + '" data-sku-id="' + esc(it.skuId || "") + '"' : "") +
+        ' aria-label="Справка">?</button>';
+      return '<div class="nx-line nx-rc-row" data-rc-row="' + esc(it.sku) + '" data-rc-piece="' + (piece ? "1" : "0") + '" data-rc-sku-id="' + esc(it.skuId || "") + '"' + famAttrs + ">" +
+        '<div class="nx-rc-row__top">' +
+        '<div class="b-grow"><b>' + esc(it.sku) + "</b></div>" +
         inputs +
-        batchBlock +
+        helpBtn +
+        "</div>" +
+        '<div class="nx-rc-row__bot">' + promoteBtn + "</div>" +
         "</div>";
     }).join("");
-    box.innerHTML = '<p class="b-lbl" style="margin-top:0">Себес сырья</p>' +
-      '<p class="b-note">Единый канон D1 (sku_id). Google-книга прайса на расчёт не влияет. Новая версия — с даты; карточки не переписываем.</p>' +
+    /* hot-fix: длинный b-note → ? */
+    box.innerHTML = '<p class="b-lbl" style="margin-top:0">Себес сырья <button type="button" class="nx-help-btn" data-act="nx-help" data-help="rc-canon" aria-label="Справка">?</button> <button type="button" class="nx-help-btn" data-act="nx-help" data-help="rc-how" aria-label="Справка">?</button></p>' +
       '<p class="b-note">' + esc(note || "") + "</p>" +
       /* price-basis-interest-h1: сохранение факта не двигает себес в цене / прайс. */
-      '<p class="b-note">Граммы: BYN/кг + усушка % → 100 г. Штуки: BYN/кг + среднее шт/кг → себес/шт. «Сохранить всё» пишет только факт. «Перенести в цену» копирует факт → себес в цене. «Обновить прайс» — от себеса в цене.</p>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">' +
       '<button type="button" class="b-btn b-btn--main" data-act="rc-save-all">Сохранить всё</button>' +
       '<button type="button" class="b-btn b-btn--sec" data-act="rc-publish">Обновить прайс</button>' +
@@ -1148,6 +1151,18 @@
   }
 
   function onAct(act, node) {
+    // hot-fix: живой пересчёт партии в шите «?»
+    if (act === "input" || act === "change") {
+      var field = node && node.getAttribute && node.getAttribute("data-rc-field");
+      if (field !== "batchKg" && field !== "batchWeight" && field !== "batchPcs") return false;
+      var skuB = node.getAttribute("data-rc-sku");
+      var bout = document.querySelector(rcAttrSel_("data-rc-bout", skuB));
+      if (!bout) return true;
+      var fB = costFields(skuB);
+      var bp = costPieceFromBatchUi_(fB.batchKg, fB.batchWeight, fB.batchPcs);
+      bout.innerHTML = "партия: <b>" + esc(bp || "—") + "</b>";
+      return true;
+    }
     if (act === "rp-pane") {
       var next = node && node.getAttribute("data-seg");
       if (!isOwner() || (next !== "price" && next !== "cost") || next === pane) return true;

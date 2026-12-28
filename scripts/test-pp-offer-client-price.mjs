@@ -510,6 +510,7 @@ const wFactCtx = vm.createContext({
   PP_RAW26_RECOVER_100_D1_: 3.9,
   PP_RAW26_RECOVER_PIECE_D1_: 0.5,
   PP_RAW26_DELIVERY_PER_D1_: 9,
+  PP_RAW26_RETAIL_DELIVERY_PER_D1_: 9,
   PP_RAW26_RETAIL_CAP_D1_: 0.92,
   PP_RAW26_RETAIL_FREE_FROM_D1_: 80,
   STATS_DELIVERY_FUEL_PER_D1_: 4,
@@ -652,6 +653,8 @@ assert(gsCtx.raw26RetailCapBase_(80, 3) === 107, "(1) R=80 N=3 база = 80+27,
 assert(wFactCtx.raw26RetailCapBaseD1_(171.2, 2) === 171.2, "(1) worker 171.20/2 ≥ 80, база без доставки");
 assert(gsCtx.raw26RetailCapBase_(55, 2) === 73, "(2) R<80 база с розничной доставкой");
 assert(wFactCtx.raw26RetailCapBaseD1_(55, 2) === 73, "(2) worker R<80 база с +18");
+assert(wFactCtx.raw26RetailCapBaseD1_(55, 2, 0, 80) === 55, "hot-fix: worker fee=0");
+assert(wFactCtx.raw26RetailCapBaseD1_(55, 2, 5, 80) === 65, "hot-fix: worker saved fee=5");
 assert(convGs.base === 171.2, "(3) rit_murr capBase = показанная розница");
 assert(convGs.capAt === 157.5, "(3) rit_murr потолок 0.92×171.20=157.50, got " + convGs.capAt);
 assert(convGs.stated <= 157.5, "(3) rit_murr цена ≤ 157.50, got " + convGs.stated);

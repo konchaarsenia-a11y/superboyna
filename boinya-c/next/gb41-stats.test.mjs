@@ -82,7 +82,8 @@ test("GB-41 п.3: реальные ЗП > 0 без слотов «не выбр�
   assert.match(workerSrc, /wage > 0/);
   assert.match(statsUi, /periodRes\.staff/);
   assert.match(statsUi, /Number\(s\.wage\) > 0/);
-  const staffCard = statsUi.match(/<p class="b-lbl" style="margin-top:0">Зарплата<\/p>[\s\S]*?<\/article>/);
+  // hot-fix: заголовок «Зарплата» теперь с кнопкой ? (helpBtn("st-wage"))
+  const staffCard = statsUi.match(/<p class="b-lbl" style="margin-top:0">Зарплата ' \+ helpBtn\("st-wage"\)[\s\S]*?<\/article>/);
   assert.ok(staffCard);
   assert.doesNotMatch(staffCard[0], /Нарезчик-сборщик/);
   assert.doesNotMatch(staffCard[0], /"не выбран"/);

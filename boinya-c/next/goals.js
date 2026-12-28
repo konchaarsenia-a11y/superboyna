@@ -592,6 +592,8 @@
 
   function leave() {
     gen++;
+    // hot-fix: сбросить и вложенные расходы, чтобы await не рисовал в чужой экран
+    if (root.BoinyaExpenses && root.BoinyaExpenses.leave) root.BoinyaExpenses.leave();
   }
 
   function readDraftDom() {

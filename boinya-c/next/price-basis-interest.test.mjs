@@ -115,7 +115,7 @@ test("метка интереса от фактического себеса", (
   const a = Interest.analyze(70, 56);
   assert.equal(a.current, "meh");
   const chip = Interest.shortChip_(70, 56, (s) => String(s));
-  assert.match(chip, /без интереса/);
+  assert.match(chip, /20%/);
   assert.match(chip, /data-tier="meh"/);
   /* если бы считали от price-basis ниже — tier другой; факт 40 при обороте 70 → ~43% high */
   const fromFact = Interest.analyze(70, 40);

@@ -362,9 +362,10 @@
     var month = displayedMonth();
     var pack = monthPeopleCache[month];
     if (selectedInView()) {
+      // hot-fix: pack loaded → peopleForDate, не stale shownClients
+      if (logic().monthPeopleReady(pack, view.overview)) return logic().peopleForDate(pack, view.date);
       var shown = shownClients();
       if (shown.length) return shown;
-      if (logic().monthPeopleReady(pack, view.overview)) return logic().peopleForDate(pack, view.date);
       return [];
     }
     if (logic().monthPeopleReady(pack, view.overview)) return flattenMonth(pack);

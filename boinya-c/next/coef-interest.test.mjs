@@ -31,7 +31,7 @@ test("вариант 2: ступени и разницы в рублях, мес
   assert.equal(a.needNextPct, 10);
 });
 
-test("себес из fact: бензин+сборщик N раз, без 0.60×N", () => {
+test("себес из fact: 7.60×N, без fracCost", () => {
   const cost = C.monthVariableCost_({
     rawCost: 25,
     recoverByn: 15,
@@ -39,8 +39,17 @@ test("себес из fact: бензин+сборщик N раз, без 0.60×N
     packagesByn: 2,
     fracCostByn: 1
   });
-  // 25+15+8+6+2+1 = 57
-  assert.equal(cost, 57);
+  // hot-fix: 25+15+15.20+2 = 57.20 (7.60×2; fracCost не входит)
+  assert.equal(cost, 57.2);
+  const withDel = C.monthVariableCost_({
+    rawCost: 25,
+    recoverByn: 15,
+    deliveriesN: 2,
+    deliveryByn: 15.2,
+    packagesByn: 2,
+    fracCost: 9
+  });
+  assert.equal(withDel, 57.2);
 });
 
 test("убыточно ниже нуля", () => {
@@ -57,6 +66,7 @@ test("card-econ-fact-h1: html без ярлыков интереса, с плю�
   assert.match(h, /Сверх текущей ступени: \+3\.5 р \(5%\)/);
   assert.match(h, /До следующей \(≥30%\): ещё 7 р \(10%\)/);
   assert.match(h, /nx-coef-interest/);
+  assert.match(h, /data-tier="meh"/);
 });
 
 test("card-econ-fact-h1: shortChip без слов интерес", () => {

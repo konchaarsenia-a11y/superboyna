@@ -128,7 +128,7 @@
     if (ot === "retail") {
       // retail-2dog-price-h1: не брать только activeDog — иначе цена одной корзины при двух собаках
       var list = retailBasketList_(state);
-      var local = eng.retailQuote(list, !!state.retailPaidDelivery);
+      var local = eng.retailQuote(list, !!state.retailPaidDelivery, state.retailDeliveryFee);
       var pv = state.priceInput;
       if (pv !== "" && pv != null && !isNaN(Number(String(pv).replace(",", ".")))) {
         return Number(String(pv).replace(",", "."));
@@ -141,7 +141,7 @@
 
   function retailDisplayed(state, eng) {
     // retail-2dog-price-h1: syncRetail/поле «Цена» — тот же список, что orderPriceOf
-    return eng.retailQuote(retailBasketList_(state), !!state.retailPaidDelivery);
+    return eng.retailQuote(retailBasketList_(state), !!state.retailPaidDelivery, state.retailDeliveryFee);
   }
 
   function addressFull(state, eng) {
@@ -425,7 +425,8 @@
     calc = calc || {};
     var baskets = calc.baskets || {};
     var dogCount = Number(calc.dogCount) >= 2 ? 2 : 1;
-    var paid = calc.retailPaidDelivery === true || calc.retailDelivery === "paid";
+    var fee15 = Number(calc.retailDeliveryFee) === 15 || calc.retailDelivery === "plus15";
+    var paid = calc.retailPaidDelivery === true || calc.retailDelivery === "paid" || fee15;
     var state = {
       orderType: "retail",
       client: String(calc.client || "").trim(),
@@ -436,6 +437,8 @@
       dogCount: dogCount,
       activeDog: Number(calc.activeDog) === 2 && dogCount >= 2 ? 2 : 1,
       retailPaidDelivery: paid,
+      // hot-fix: +15 в снимок, глобальный fee не трогаем
+      retailDeliveryFee: fee15 ? 15 : (calc.retailDeliveryFee != null && isFinite(Number(calc.retailDeliveryFee)) ? Number(calc.retailDeliveryFee) : undefined),
       notes: [],
       isEdit: false,
       priceInput: calc.priceInput != null ? String(calc.priceInput) : ""
@@ -443,6 +446,7 @@
     var snap = buildDeferredSnapshot(state, eng);
     snap.orderType = "retail";
     snap.retailPaidDelivery = paid;
+    if (state.retailDeliveryFee != null) snap.retailDeliveryFee = state.retailDeliveryFee;
     snap.isEdit = false;
     snap.client = state.client;
     return snap;
@@ -489,6 +493,7 @@
       mailOther: String(state.mailOther || "").trim(),
       geo: geoOf(state, eng),
       retailPaidDelivery: !!state.retailPaidDelivery,
+      retailDeliveryFee: state.retailDeliveryFee != null && isFinite(Number(state.retailDeliveryFee)) ? Number(state.retailDeliveryFee) : undefined,
       partnerCouponsEnabled: !!state.partnerCouponsEnabled,
       couponsQty: coupons.couponsQty || 0,
       couponPrice: coupons.couponPrice || 0,

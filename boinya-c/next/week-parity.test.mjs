@@ -331,6 +331,16 @@ test("открытие дня: месяц и кэш без сети, иначе 
   assert.equal(L.monthPeopleReady({ source: "d1-error", byDate: {} }, { days: [] }), false);
 });
 
+test("hot-fix: summaryPeople предпочитает peopleForDate при loaded pack", () => {
+  const weekJs = fs.readFileSync(path.join(dir, "week.js"), "utf8");
+  const fn = weekJs.slice(weekJs.indexOf("function summaryPeople()"), weekJs.indexOf("function summaryMoney"));
+  assert.match(fn, /hot-fix: pack loaded/);
+  const packIdx = fn.indexOf("monthPeopleReady(pack, view.overview)");
+  const shownIdx = fn.indexOf("shownClients()");
+  assert.ok(packIdx >= 0 && shownIdx > packIdx);
+  assert.match(fn, /peopleForDate\(pack, view\.date\)/);
+});
+
 test("уведомления: только отличие от роли", () => {
   var defs = L.NOTIFY_DEFAULTS.manager;
   assert.equal(L.notifyOverride(defs, defs), "");

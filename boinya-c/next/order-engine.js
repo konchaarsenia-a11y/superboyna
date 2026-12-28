@@ -508,45 +508,7 @@
         if (delivery.fee != null && isFinite(Number(delivery.fee))) PRICE_RETAIL_DELIVERY_BYN = Number(delivery.fee);
         if (delivery.freeFrom != null && isFinite(Number(delivery.freeFrom))) PRICE_RETAIL_FREE_FROM = Number(delivery.freeFrom);
       }
-      // Витрина 30.08 поверх сохранённого прайса. Остальные ключи не трогаем.
-      var showcase = {
-        "СЕРДЦЕ|Полоски": { per100: 12 },
-        "СЕРДЦЕ|Мелкое": { per100: 14 },
-        "РУБЕЦ Т|Ломтики": { per100: 12 },
-        "РУБЕЦ Т|Целое": { per100: 12 },
-        "РУБЕЦ Т|Полоски": { per100: 12 },
-        "РУБЕЦ Т|Среднее": { per100: 13 },
-        "РУБЕЦ Т|Мелкое": { per100: 14 },
-        "ИНДЕЙКА": { per100: 16 },
-        "ИНДЕЙКА|Ломтики": { per100: 16 },
-        "ИНДЕЙКА|Полоски": { per100: 17 },
-        "ИНДЕЙКА|Кусочки": { per100: 17 },
-        "ИНДЕЙКА|Мелкое": { per100: 18 },
-        "ИНДЕЙКА|Мелкие кусочки": { per100: 18 },
-        "ЛЁГКОЕ|Крупное": { per100: 11 },
-        "ЛЁГКОЕ|Большое": { per100: 11 },
-        "ЛЁГКОЕ|Среднее": { per100: 12 },
-        "ЛЁГКОЕ|Мелкое": { per100: 13 },
-        "БАРАНЬЕ ЛЁГКОЕ|Крупное": { per100: 18 },
-        "БАРАНЬЕ ЛЁГКОЕ|Большое": { per100: 18 },
-        "БАРАНЬЕ ЛЁГКОЕ|Среднее": { per100: 19 },
-        "БАРАНЬЕ ЛЁГКОЕ|Мелкое": { per100: 20 },
-        "БАРАНЬЯ ПЕЧЕНЬ": { per100: 17 },
-        "БАРАНЬЯ ПЕЧЕНЬ|Ломтики": { per100: 17 },
-        "БАРАНЬЯ ПЕЧЕНЬ|Полоски": { per100: 18 },
-        "ПОЧКИ|Мелкое": { per100: 12 },
-        "ТРАХЕЯ|ОГР": { perPiece: 15 },
-        "КРОШКА ЛЁГКОГО": { per100: 11, packs: { 20: 5, 50: 8, 100: 11 } },
-        "КРОШКА ПОЧЕК": { per100: 11, packs: { 20: 5, 50: 8, 100: 11 } },
-        "КРОШКА СЕРДЦА": { per100: 13, packs: { 20: 8, 50: 10, 100: 13 } },
-        "КРОШКА РУБЕЦ": { per100: 12, packs: { 20: 7, 50: 9, 100: 12 } },
-        "КРОШКА МИКС": { per100: 12, packs: { 20: 7, 50: 9, 100: 12 } }
-      };
-      Object.keys(showcase).forEach(function (k) {
-        var row = Object.assign({}, showcase[k]);
-        if (showcase[k].packs) row.packs = Object.assign({}, showcase[k].packs);
-        RETAIL_PRICE[k] = row;
-      });
+      // hot-fix: не затираем сохранённый прайс витриной 30.08
     }
 
     function catalogItemsForUi_(catKey) {
@@ -1982,14 +1944,20 @@
     ppNeedManualSlot = !!s.needManualSlot;
     retailPaidDelivery = !!s.retailPaidDelivery;
     retailPriceManual = !!s.retailPriceManual;
-    if (s.retailDeliveryFee != null && isFinite(Number(s.retailDeliveryFee))) PRICE_RETAIL_DELIVERY_BYN = Number(s.retailDeliveryFee);
+    if (s.retailDeliveryFee != null && isFinite(Number(s.retailDeliveryFee))) {
+      var feeN = Number(s.retailDeliveryFee);
+      // hot-fix: +15 только на заказ, глобальный fee прайса не трогаем
+      if (feeN !== 15) PRICE_RETAIL_DELIVERY_BYN = feeN;
+    }
     if (s.retailFreeFrom != null && isFinite(Number(s.retailFreeFrom))) PRICE_RETAIL_FREE_FROM = Number(s.retailFreeFrom);
   }
 
-  function retailQuote(list, paid) {
+  function retailQuote(list, paid, feeOpt) {
     var local = calcRetailBasketTotal(list || [], { deliveriesN: 1, applyDelivery: false });
     if (paid && local.goods > 0) {
-      local.delivery = PRICE_RETAIL_DELIVERY_BYN;
+      var feeN = Number(feeOpt);
+      // hot-fix: per-order fee (в т.ч. +15) без записи в глобальный PRICE_RETAIL_DELIVERY_BYN
+      local.delivery = isFinite(feeN) ? feeN : PRICE_RETAIL_DELIVERY_BYN;
       local.deliveryTimes = 1;
       local.total = Math.round((local.goods + local.delivery) * 100) / 100;
       local.paidDeliveryForced = true;

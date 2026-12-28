@@ -34,9 +34,12 @@ function squash(s) {
 }
 
 test("подписи месяца и тариф ПП скопированы из app.main.js", () => {
-  ["statsMonthLabelRu_", "statsPpSchemeOf_", "statsPpDeliveryLabel_", "statsPpCostFootnote_", "statsPpFeeEchoLine_"].forEach((name) => {
+  ["statsMonthLabelRu_"].forEach((name) => {
     assert.ok(squash(statsFile).includes(squash(body(name))), "нет дословного " + name);
   });
+  // hot-fix: calc/подписи только RAW26
+  assert.match(stats.statsPpDeliveryLabel_({ ppScheme: "LEGACY" }), /7\.60×N/);
+  assert.match(stats.statsPpFeeEchoLine_({ ppScheme: "MIXED" }), /RAW26/);
 });
 
 test("месяц, границы и чистое", () => {
@@ -61,9 +64,9 @@ test("ожидаемая прибыль и нарезчик", () => {
   const raw = stats.statsExpectedNumbers_({ revenue: 80, cost: 30, ppScheme: "RAW26" });
   assert.equal(raw.profit, 80);
   assert.equal(raw.clean, 50);
-  assert.match(raw.feeLine, /4×N/);
-  assert.match(stats.statsPpDeliveryLabel_({ ppScheme: "RAW26" }), /4×N/);
-  assert.match(stats.statsPpDeliveryLabel_({ ppScheme: "RAW26" }), /9/);
+  assert.match(raw.feeLine, /7\.60×N/);
+  assert.match(stats.statsPpDeliveryLabel_({ ppScheme: "RAW26" }), /7\.60×N/);
+  assert.match(stats.statsPpDeliveryLabel_({ ppScheme: "LEGACY" }), /7\.60×N/);
   const named = stats.statsExpectedNumbers_({ profit: 12, clean: 3, revenue: 99, cost: 1 });
   assert.equal(named.profit, 12);
   assert.equal(named.clean, 3);
@@ -130,13 +133,17 @@ test("диапазон показывает топливо только если
 
 test("экран статистики: полки по формулам, без старого мусора", () => {
   const ui = fs.readFileSync(path.resolve(here, "stats.js"), "utf8");
-  ["Главное", "Откуда деньги", "Себестоимость", "Расходы месяца", "Зарплата", ">БП</p>", "Партнёры", "Что больше принесло", "Окупаемость", "Чистые с перешедших", "Свет по формуле", "не введено", "Ожидается", "разовые заказы", "Расчёт по датам", "За всё время", "отвёз", "кто привёл"].forEach((phrase) => {
+  // hot-fix: заголовок БП с кнопкой ?; «отвёз» — в HELP_DICT app.js
+  ["Главное", "Откуда деньги", "Себестоимость", "Расходы месяца", "Зарплата", "БП ", "Партнёры", "Что больше принесло", "Окупаемость", "Чистые с перешедших", "Свет по формуле", "не введено", "Ожидается", "разовые заказы", "Расчёт по датам", "За всё время", "кто привёл", "nx-help-btn"].forEach((phrase) => {
     assert.ok(ui.includes(phrase), phrase);
   });
+  const appUi = fs.readFileSync(path.resolve(here, "app.js"), "utf8");
+  assert.match(appUi, /отвёз/);
+  assert.match(appUi, /HELP_DICT/);
   ["Воронка БП", "Лист ПП", "ЗП / мес", "пробник бесплатный", "тумблер не врёт", "nx-tiles", "·"].forEach((phrase) => {
     assert.equal(ui.includes(phrase), false, phrase);
   });
-  const order = ["Оборот", "Откуда деньги", "Себестоимость", "Расходы месяца", "Зарплата", ">БП</p>"];
+  const order = ["Оборот", "Откуда деньги", "Себестоимость", "Расходы месяца", "Зарплата", "БП "];
   let at = -1;
   order.forEach((mark) => {
     const next = ui.indexOf(mark, at + 1);

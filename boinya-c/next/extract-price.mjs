@@ -214,7 +214,16 @@ export function buildPriceSource(appSrc) {
     /\n    function pricePickMonthlyItems_/
   );
   const chunks = FUNCS.map((name) => extractFunction(appSrc, name));
-  const body = chunks.join("\n\n");
+  // hot-fix: calc только RAW26 (не регенерировать LEGACY default/формулу)
+  const body = chunks.join("\n\n")
+    .replace(
+      /function defaultPpSchemeForNewLocal_\(\) \{[\s\S]*?\n    \}/,
+      "function defaultPpSchemeForNewLocal_() {\n      // hot-fix: calc только RAW26\n      return \"RAW26\";\n    }"
+    )
+    .replace(
+      /var scheme = subDetailSchemeValue_\(\);/,
+      "var scheme = subDetailSchemeValue_();\n      scheme = \"RAW26\"; /* hot-fix: calc только RAW26 */"
+    );
   return `/* Бойня next — цены ПП, кап, оффер и подбор 1:1 из boinya-c/app.main.js.
    Не править вручную: node boinya-c/next/extract-price.mjs */
 (function (root, factory) {
@@ -287,7 +296,8 @@ ${asmCaps}
     opts = opts || {};
     _scheme = opts.scheme || "RAW26";
     pricePpScheme = _scheme;
-    _coef = Number(opts.coef) || (_scheme === "RAW26" ? PP_RAW26_COEF_DEFAULT : PP_LEGACY_COEF_DEFAULT);
+    // hot-fix: calc только RAW26
+    _coef = Number(opts.coef) || PP_RAW26_COEF_DEFAULT;
     _list = opts.list || [];
     priceDogCount = Number(opts.dogCount) === 2 ? 2 : 1;
     priceDogNames = opts.dogNames || { 1: "", 2: "" };

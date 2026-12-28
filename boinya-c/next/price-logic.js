@@ -88,7 +88,8 @@ var ASM_CHEW_PER_BIG = 4;
     opts = opts || {};
     _scheme = opts.scheme || "RAW26";
     pricePpScheme = _scheme;
-    _coef = Number(opts.coef) || (_scheme === "RAW26" ? PP_RAW26_COEF_DEFAULT : PP_LEGACY_COEF_DEFAULT);
+    // hot-fix: calc только RAW26
+    _coef = Number(opts.coef) || PP_RAW26_COEF_DEFAULT;
     _list = opts.list || [];
     priceDogCount = Number(opts.dogCount) === 2 ? 2 : 1;
     priceDogNames = opts.dogNames || { 1: "", 2: "" };
@@ -1750,7 +1751,8 @@ var ASM_CHEW_PER_BIG = 4;
     }
 
     function defaultPpSchemeForNewLocal_() {
-      return todayYmdLocal_() >= PP_SCHEME_CUTOFF_YMD ? "RAW26" : "LEGACY";
+      // hot-fix: calc только RAW26
+      return "RAW26";
     }
 
     function normalizePpSchemeLocal_(s) {
@@ -1796,8 +1798,11 @@ var ASM_CHEW_PER_BIG = 4;
       if (!isFinite(r) || r <= 0) return 0;
       var n = Math.max(1, Number(deliveriesN) || 1);
       var per = r / n;
-      var freeFrom = (typeof PP_RAW26_RETAIL_FREE_FROM === "number") ? PP_RAW26_RETAIL_FREE_FROM : 80;
-      var fee = (typeof PP_RAW26_RETAIL_DELIVERY_PER === "number") ? PP_RAW26_RETAIL_DELIVERY_PER : 9;
+      var feeSaved = eng && typeof eng.PRICE_RETAIL_DELIVERY_BYN === "function" ? Number(eng.PRICE_RETAIL_DELIVERY_BYN()) : NaN;
+      var freeSaved = eng && typeof eng.PRICE_RETAIL_FREE_FROM === "function" ? Number(eng.PRICE_RETAIL_FREE_FROM()) : NaN;
+      // hot-fix: saved fee/freeFrom; 0 валиден, не хард 9/80
+      var freeFrom = isFinite(freeSaved) ? freeSaved : ((typeof PP_RAW26_RETAIL_FREE_FROM === "number") ? PP_RAW26_RETAIL_FREE_FROM : 80);
+      var fee = isFinite(feeSaved) ? feeSaved : ((typeof PP_RAW26_RETAIL_DELIVERY_PER === "number") ? PP_RAW26_RETAIL_DELIVERY_PER : 9);
       var delivery = per < freeFrom ? fee * n : 0;
       return Math.round((r + delivery) * 100) / 100;
     }
@@ -2333,6 +2338,7 @@ var ASM_CHEW_PER_BIG = 4;
       costSum = Number(costSum) || 0;
       var scheme = subDetailSchemeValue_();
       coef = Number(coef) || (scheme === "RAW26" ? PP_RAW26_COEF_DEFAULT : PP_LEGACY_COEF_DEFAULT);
+      scheme = "RAW26"; // hot-fix: calc только RAW26
       n = monthDeliveriesN_(n);
       packagesByn = Number(packagesByn) || 0;
       fracTotal = Number(fracTotal) || 0;

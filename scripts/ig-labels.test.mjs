@@ -254,6 +254,8 @@ assert.equal(wctx.fracGridPer100D1_("ЛЁГКОЕ", "Очень мелкое", 1
 assert.equal(wctx.fracGridPer100D1_("БАРАНЬЕ ЛЁГКОЕ", "Крупное", 100).cost, 18);
 assert.equal(wctx.fracGridPer100D1_("БАРАНЬЕ ЛЁГКОЕ", "Среднее", 100).cost, 19);
 assert.equal(wctx.fracGridPer100D1_("БАРАНЬЕ ЛЁГКОЕ", "Мелкое", 100).cost, 20);
+assert.equal(wctx.fracGridPer100D1_("ЛЁГКОЕ", "Крупное", 100, { "ЛЁГКОЕ|Крупное": { per100: 99 } }).cost, 99);
+assert.equal(wctx.fracGridPer100D1_("ЛЁГКОЕ", "Крупное", 100).cost, 11);
 assert.equal(wctx.igFractionWordD1_("РУБЕЦ Т", "Очень мелкое"), "очень мелкие кусочки");
 assert.equal(wctx.igFractionWordD1_("ИНДЕЙКА", "Кусочки"), "кусочки");
 assert.equal(wctx.igFractionWordD1_("ПОЧКИ", "Ломтики"), "средние кусочки");
@@ -341,6 +343,10 @@ assert.deepEqual(offer("other", "ВЫМЯ"), ["кусочки 10", "мелкие
 assert.deepEqual(offer("other", "СЕМЕННИКИ"), ["кусочки 13", "мелкие кусочки 14"]);
 assert.deepEqual(offer("other", "МЯСНЫЕ ЛОМТИКИ"), ["кусочки 16", "мелкие кусочки 17"]);
 assert.deepEqual(offer("other", "ИНДЕЙКА"), ["ломтики 16", "кусочки 17", "мелкие кусочки 18"]);
+ig.rememberPrices([{ key: "ЛЁГКОЕ|Крупное", kind: "per100", price: 99 }]);
+assert.equal(ig.gridPer100("ЛЁГКОЕ", "Крупное"), 99);
+ig.rememberPrices([]);
+assert.equal(ig.gridPer100("ЛЁГКОЕ", "Крупное"), 11);
 assert.equal(live.retailLineCost("ИНДЕЙКА", "Полоски", 100).per, 17);
 assert.deepEqual(offer("dressura", "БАРАНЬЕ ЛЁГКОЕ"), ["ломтики 16", "палочки 17", "крупный кубик 18", "средний кубик 19", "мелкий кубик 20"]);
 assert.deepEqual(offer("other", "БАРАНЬЯ ПЕЧЕНЬ"), ["ломтики 17", "кусочки 18", "мелкие кусочки 19"]);
