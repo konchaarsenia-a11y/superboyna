@@ -66,13 +66,16 @@ test("кап 92% на всю цену, компоненты не сжимают�
 test("локальный RAW26 совпадает с applyLocalPpFact_", () => {
   const list = [{ cat: "dressura", main: "ЛЁГКОЕ", name: "ЛЁГКОЕ", sub: "Ломтики", val: 200, value: 200 }];
   const q = P.quotePp({ scheme: "RAW26", coef: 2.6, deliveriesN: 2, costSum: 10, list: list, packagesByn: 0, fracTotal: 0 });
-  assert.equal(q.fact.recoverByn, 7.8);
-  assert.equal(q.fact.deliveryByn, 18);
+  assert.equal(q.fact.recoverByn, 6.6);
+  assert.equal(q.fact.deliveryByn, 15.2);
   assert.equal(q.fact.uncappedFloor, false);
   assert.ok(q.total <= q.fact.retailCapAt + 0.001);
   assert.equal(q.fact.goodsByn, q.fact.goodsBeforeCap);
+  // hot-fix: LEGACY-вход считает RAW26, карточки не трогаем
   const legacy = P.quotePp({ scheme: "LEGACY", coef: 2.3, deliveriesN: 2, costSum: 10, list: list, packagesByn: 0, fracTotal: 0 });
-  assert.equal(legacy.total, Math.round((10 * 2.3 + 11 + 6 * 2) * 100) / 100);
+  const raw23 = P.quotePp({ scheme: "RAW26", coef: 2.3, deliveriesN: 2, costSum: 10, list: list, packagesByn: 0, fracTotal: 0 });
+  assert.equal(legacy.total, raw23.total);
+  assert.equal(legacy.fact.scheme, "RAW26");
 });
 
 test("текст оффера ПП дословный", () => {

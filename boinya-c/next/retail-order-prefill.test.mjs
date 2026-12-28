@@ -84,6 +84,24 @@ test("без ника и без доставки заказ пустой по э
   assert.equal(snap.isEdit, false);
 });
 
+test("hot-fix: +15 в snapshot.retailDeliveryFee, без paid=false", () => {
+  const snap = pay.retailOrderSnapshot({
+    client: "zzz_test",
+    baskets: { 1: [{ main: "лёгкое", value: 100 }] },
+    dogCount: 1,
+    retailDelivery: "plus15",
+    retailDeliveryFee: 15,
+    priceInput: "24"
+  }, eng());
+  assert.equal(snap.retailPaidDelivery, true);
+  assert.equal(snap.retailDeliveryFee, 15);
+  assert.equal(snap.orderPrice, "24");
+  assert.equal(snap.dogCount, 1);
+  assert.equal(snap.baskets[1][0].value, 100);
+  assert.equal(snap.baskets[2].length, 0);
+  assert.equal(snap.isEdit, false);
+});
+
 test("кнопка розницы и подсказка без точки-разделителя", () => {
   const clients = fs.readFileSync(path.join(dir, "clients.js"), "utf8");
   const app = fs.readFileSync(path.join(dir, "app.js"), "utf8");
@@ -92,7 +110,7 @@ test("кнопка розницы и подсказка без точки-раз
   assert.match(clients, /data-act="cl-enroll-open">Внести в ПП/);
   assert.match(open, /loadDeferred\(snap, ""\)/);
   assert.doesNotMatch(open, /apiPost|apiGet|enrollGo|saveBooking|saveSubscription/);
-  const help = app.match(/route\.seg === "calc"\) \{\s*return "([^"]+)"/);
+  const help = app.match(/route\.seg === "calc"[\s\S]{0,240}return "([^"]+)"/);
   assert.ok(help, "подсказка расчёта");
   assert.match(help[1], /Внести заказ/);
   assert.match(help[1], /Внести в ПП/);

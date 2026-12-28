@@ -131,6 +131,13 @@
     }
   }
 
+  var showGen = 0;
+
+  // hot-fix: leave — не рисовать Шаблоны поверх Ещё после ухода
+  function leave() {
+    showGen++;
+  }
+
   async function load(force) {
     var params = { action: "listTemplates" };
     if (force) params._ = String(Date.now());
@@ -188,7 +195,8 @@
 
   function paintCards() {
     var html = '<button type="button" class="nx-link" data-act="tpl-back-list">← К шаблонам</button>';
-    html += '<p class="b-note">Выбери категорию, затем позицию — откроется краткая карточка.</p>';
+    // hot-fix: длинный b-note → ?
+    html += '<p class="b-lbl">Карточки <button type="button" class="nx-help-btn" data-act="nx-help" data-help="tpl-cards" aria-label="Справка">?</button></p>';
     var all = cats();
     Object.keys(all).forEach(function (key) {
       var c = all[key];
@@ -242,14 +250,16 @@
     var fr = shownFracs(sku, (c.fractions && c.fractions[sku]) || []);
     var note = noteOf(sku);
     var html = '<button type="button" class="nx-link" data-act="tpl-cat" data-cat="' + esc(catKey) + '">← ' + esc(c.title || "Назад") + "</button>";
-    html += '<article class="b-card" style="margin-top:12px"><p class="b-li__title" style="margin:0">' + esc(shownSku(sku)) + "</p>" +
+    // hot-fix: длинный b-note → ?
+    html += '<article class="b-card" style="margin-top:12px"><p class="b-li__title" style="margin:0">' + esc(shownSku(sku)) +
+      (note ? ' <button type="button" class="nx-help-btn" data-act="nx-help" data-help="tpl-note" aria-label="Справка">?</button>' : "") +
+      "</p>" +
       '<p class="b-note">' + esc(c.title || "") + (fr.length ? " · " + fr.join(", ") : "") + "</p>" +
       '<p style="white-space:pre-wrap">' + esc(blurb(sku)) + "</p>" +
       '<div class="nx-actions"><button type="button" class="b-btn b-btn--main" data-act="tpl-copy-card">Копировать</button>' +
       '<button type="button" class="b-btn b-btn--sec" data-act="tpl-edit-card">Текст</button>' +
       (note ? '<button type="button" class="b-btn b-btn--sec" data-act="tpl-copy-note">Примечание</button>' : "") +
       "</div>" +
-      (note ? '<p class="b-note">«Примечание» копирует отдельный текст для клиента (не входит в основное описание).</p>' : "") +
       "</article>";
     sh().main(html);
   }
@@ -263,10 +273,13 @@
   }
 
   async function show() {
+    var gen = ++showGen;
     view = "list";
     form = null;
     sh().main(sh().skeleton(3));
     try { await load(false); } catch (e) { items = []; }
+    // hot-fix: после await не paint, если уже ушли с экрана
+    if (gen !== showGen) return;
     paint();
   }
 
@@ -416,7 +429,7 @@
     }).catch(function () {});
   }
 
-  root.BoinyaTemplates = { bind: function (a) { access = a; }, show: show, onAct: onAct, refreshQuiet: refreshQuiet, blurb: blurb, noteOf: noteOf, cardText: cardText };
+  root.BoinyaTemplates = { bind: function (a) { access = a; }, show: show, onAct: onAct, refreshQuiet: refreshQuiet, leave: leave, blurb: blurb, noteOf: noteOf, cardText: cardText };
 })(typeof window !== "undefined" ? window : globalThis);
 if (typeof module !== "undefined" && module.exports) {
   module.exports = (typeof window !== "undefined" ? window : globalThis).BoinyaTemplates;

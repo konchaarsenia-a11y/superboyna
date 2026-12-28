@@ -368,3 +368,11 @@ test("GB-45 п.8 runtime: enqueue payload has address + setStatus patches deferr
   assert.ok(defAfter);
   assert.equal(defAfter.payload.orderStatus, "in_transit");
 });
+
+test("hot-fix: delivered не deleted, cancelled — deleted", () => {
+  const fn = extractFn_(workerSrc, "partnerSyncOrdersRowStatus_");
+  assert.match(fn, /hot-fix: delivered остаётся active/);
+  assert.match(fn, /if \(!cancelled\) return/);
+  assert.match(fn, /st === "cancelled" \|\| st === "canceled"/);
+  assert.doesNotMatch(fn, /st === "delivered"/);
+});

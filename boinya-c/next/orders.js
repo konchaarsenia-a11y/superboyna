@@ -377,8 +377,12 @@
   async function syncPartnerPrice() {
     if (state.orderType !== "partner") return;
     if (partnerPriceManual && String(state.priceInput || "").trim() !== "") return;
-    var dog = Number(state.activeDog) === 2 ? 2 : 1;
-    var list = (state.baskets && state.baskets[dog]) || state.basket || [];
+    // hot-fix: 2 собаки — суммарная корзина, не только активная
+    var list = ((state.baskets && state.baskets[1]) || []).slice();
+    if (Number(state.dogCount) >= 2) {
+      ((state.baskets && state.baskets[2]) || []).forEach(function (it) { list.push(it); });
+    }
+    if (!list.length) list = state.basket || [];
     if (!list.length) {
       if (!partnerPriceManual) state.priceInput = "";
       if (document.getElementById("nxSum")) patchMoney();
@@ -3058,6 +3062,9 @@
       state.mailOther = payload.mailOther || "";
       state.geo = payload.geo || null;
       state.retailPaidDelivery = !!payload.retailPaidDelivery;
+      if (payload.retailDeliveryFee != null && isFinite(Number(payload.retailDeliveryFee))) {
+        state.retailDeliveryFee = Number(payload.retailDeliveryFee);
+      }
       state.partnerCouponsEnabled = !!payload.partnerCouponsEnabled;
       state.couponsQty = payload.couponsQty || "";
       state.couponPrice = payload.couponPrice || "";

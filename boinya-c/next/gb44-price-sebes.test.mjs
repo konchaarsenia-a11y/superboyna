@@ -41,6 +41,7 @@ test("GB-44 п.3/8: без showcase/frac патчей и без GAS getRetail", 
 
 test("GB-44 п.4/15: factCost и retail cache по полному ключу", () => {
   assert.match(retailSrc, /factCostBySku_\[normSkuKey_\(rawKey\)\]/);
+  assert.match(retailSrc, /нет себеса/);
   assert.match(retailSrc, /retailPriceBySku_\[full\] = p/);
   assert.match(retailSrc, /не занулять партии фракций/);
   assert.match(retailSrc, /batchesBySku/);

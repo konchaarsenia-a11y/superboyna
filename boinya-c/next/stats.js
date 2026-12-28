@@ -36,16 +36,23 @@
     return String(v);
   }
 
-  function line(label, value) {
-    return '<div class="nx-line"><span>' + esc(label) + '</span><b class="nx-stat__num">' + esc(String(value)) + "</b></div>";
+  // hot-fix: длинный b-note → ?
+  function helpBtn(key) {
+    return '<button type="button" class="nx-help-btn" data-act="nx-help" data-help="' + esc(key) + '" aria-label="Справка">?</button>';
   }
 
-  function shelfMoney(label, amount, prevAmount, wait) {
+  function line(label, value, helpKey) {
+    var help = helpKey ? " " + helpBtn(helpKey) : "";
+    return '<div class="nx-line"><span>' + esc(label) + help + '</span><b class="nx-stat__num">' + esc(String(value)) + "</b></div>";
+  }
+
+  function shelfMoney(label, amount, prevAmount, wait, helpKey) {
     var known = amount != null && amount !== "" && isFinite(Number(amount));
     var val = known ? moneyText(amount) : "нет данных";
     var d = known && prevAmount != null && isFinite(Number(prevAmount)) ? L().statsPctDelta_(amount, prevAmount) : null;
     var delta = d && d.text ? ' <span class="nx-stat__delta nx-stat__delta--' + esc(d.dir || "flat") + '">' + esc(d.text) + "</span>" : "";
-    return '<div class="nx-line' + (wait ? " nx-line--wait" : "") + '"><span>' + esc(label) + '</span><b class="nx-stat__num">' + esc(val) + delta + "</b></div>";
+    var help = helpKey ? " " + helpBtn(helpKey) : "";
+    return '<div class="nx-line' + (wait ? " nx-line--wait" : "") + '"><span>' + esc(label) + help + '</span><b class="nx-stat__num">' + esc(val) + delta + "</b></div>";
   }
 
   function shelfCount(label, amount, prevAmount, wait) {
@@ -170,10 +177,8 @@
     var profitPrevBase = beforeClose ? beforeClose.afterTax : (before ? before.profit : null);
     var profitShown = profitBase != null ? L().statsProfitAfterAds_(profitBase, adsAmount) : null;
     var profitPrevShown = profitPrevBase != null ? L().statsProfitAfterAds_(profitPrevBase, adsPrevAmount) : null;
-    html += '<article class="b-card"><p class="b-lbl" style="margin-top:0">Главное</p>';
+    html += '<article class="b-card"><p class="b-lbl" style="margin-top:0">Главное ' + helpBtn("st-main-pct") + helpBtn("st-main-trip") + "</p>";
     if (meta.compare) html += '<p class="b-note">' + esc(meta.compare) + "</p>";
-    html += '<p class="b-note">Проценты справа показывают, насколько сумма отличается от этого отрезка</p>';
-    html += '<p class="b-note">Поездка входит, если стоит «отвёз» или есть трек почты. Заказ партнёра входит и без галочки. В его оборот — цена больше нуля</p>';
     if (!now) {
       html += line("Оборот", "нет данных") + line("Прибыль", "нет данных") + line("Себестоимость", "нет данных") + line("Доставки", "нет данных");
     } else {
@@ -200,12 +205,10 @@
     if (!roll || roll.ok === false) {
       html += line("ПП", "нет данных") + line("Розница", "нет данных");
     } else {
-      html += '<p class="b-note">ПП, цена один раз на слоте с оплатой, и только если эта доставка отвезена</p>';
-      html += shelfMoney("ПП", roll.ppRevenue, prevRoll ? prevRoll.ppRevenue : null);
+      html += shelfMoney("ПП", roll.ppRevenue, prevRoll ? prevRoll.ppRevenue : null, false, "st-pp");
       html += '<p class="b-note">Розница, разовые заказы</p>';
       html += shelfMoney("Розница", roll.retailRevenue, prevRoll ? prevRoll.retailRevenue : null);
-      html += '<p class="b-note">Заказ партнёра входит и без галочки «отвёз». В деньги — только цена больше нуля</p>';
-      html += shelfMoney("Партнёры", roll.partnerRevenue || 0, prevRoll ? prevRoll.partnerRevenue : null);
+      html += shelfMoney("Партнёры", roll.partnerRevenue || 0, prevRoll ? prevRoll.partnerRevenue : null, false, "st-partner");
       var bigger = "нет данных";
       var ppR = Number(roll.ppRevenue) || 0;
       var rtR = Number(roll.retailRevenue) || 0;
@@ -231,8 +234,7 @@
     }
     html += "</article>";
 
-    html += '<article class="b-card" style="margin-top:12px"><p class="b-lbl" style="margin-top:0">Расходы месяца</p>';
-    html += '<p class="b-note">Статистика ничего не вводит. Суммы приходят со страницы «Расходы» во вкладке «Цели». Пустая статья значит не введено и в чистое не входит.</p>';
+    html += '<article class="b-card" style="margin-top:12px"><p class="b-lbl" style="margin-top:0">Расходы месяца ' + helpBtn("st-bills") + "</p>";
     if (meta.rangeBills) html += '<p class="b-note">Суммы за месяц целиком, диапазон дат их не делит.</p>';
     /* GB-38: галочка «Аренды нет» + ввод аренды через saveStatsMonthMoney */
     var setupRent = meta.setup || {};
@@ -262,8 +264,7 @@
       if (closed.project.other > 0) html += line("Прочее", moneyText(closed.project.other));
       html += line("Амортизация", moneyText(closed.amort));
       if (closed.amortNote) html += '<p class="b-note">' + esc(closed.amortNote) + "</p>";
-      html += line("Остаток доставки в чистое", moneyText(closed.deliveryRest));
-      html += '<p class="b-note">0,60 на доставку уже внутри валовой маржи, второй раз не прибавляется.</p>';
+      html += line("Остаток доставки в чистое", moneyText(closed.deliveryRest), "st-delivery-rest");
       /* GB-41: при noTax — «не облагается», иначе 20%. */
       if (closed.noTax || closed.taxLabel === "не облагается") {
         html += line("Налог", "не облагается");
@@ -272,9 +273,8 @@
       }
       html += line("Прибыль после налога", moneyText(closed.afterTax));
       /* stats-ads-expense-h1: строка Реклама + итог за вычетом; ввод хранится в D1 stats_ads_expense. */
-      html += line("Реклама", meta.adsEntered ? moneyText(adsAmount) : "не введено");
+      html += line("Реклама", meta.adsEntered ? moneyText(adsAmount) : "не введено", "st-ads");
       html += line("Прибыль за вычетом рекламы", moneyText(profitShown));
-      html += '<p class="b-note">Реклама за месяц статистики. Сумма вычитается из прибыли после налога.</p>';
       html += '<label class="b-field"><span class="b-field__label">Реклама, BYN</span>' +
         '<input class="b-field__input" type="number" inputmode="decimal" step="0.01" min="0" id="statsAdsAmount" value="' +
         esc(meta.adsEntered ? String(adsAmount) : "") + '"></label>';
@@ -297,7 +297,7 @@
     html += "</article>";
 
     var setup = meta.setup || {};
-    html += '<article class="b-card" style="margin-top:12px"><p class="b-lbl" style="margin-top:0">Зарплата</p>';
+    html += '<article class="b-card" style="margin-top:12px"><p class="b-lbl" style="margin-top:0">Зарплата ' + helpBtn("st-wage") + "</p>";
     /* GB-41: реальные ЗП > 0 из getStats.staff (нарезка+сборка+курьер), без фикс. слотов. */
     var staffList = Array.isArray(periodRes.staff) ? periodRes.staff.filter(function (s) {
       return s && Number(s.wage) > 0;
@@ -312,7 +312,6 @@
       }
       if (periodRes.staffCost != null) html += line("Всего ЗП", moneyText(periodRes.staffCost));
     }
-    html += '<p class="b-note">ЗП из нарезки/сборки по дням и 4 BYN на каждую отвезено доставку курьеру. Уже внутри себестоимости, в прибыль второй раз не входит.</p>';
     html += '<p class="b-note">' + esc((roll && roll.wageNote) || "Показаны только сотрудники с начислением больше нуля.") + "</p>";
     html += "</article>";
 
@@ -320,9 +319,7 @@
     var monthTitle = meta.bpTitle || "Этот месяц";
     var monthBp = econ ? fromEconomy(econ.bp && econ.bp.month) : null;
     var lifeBp = econ ? fromEconomy(econ.bp && econ.bp.life) : null;
-    html += '<article class="b-card" style="margin-top:12px"><p class="b-lbl" style="margin-top:0">БП</p>' +
-      '<p class="b-note">бесплатная проба</p>' +
-      '<p class="b-note">Чистые = выручка минус себестоимость всех отвезено доставок перешедшего, за месяц и за всё время. Окупаемость = чистые минус БП тех, кто не перешёл.</p>' +
+    html += '<article class="b-card" style="margin-top:12px"><p class="b-lbl" style="margin-top:0">БП ' + helpBtn("st-bp") + "</p>" +
       bpBlock(monthTitle, monthBp || legacy.bpMonth) +
       bpBlock("За всё время", lifeBp || legacy.bpLife);
     var bpInfo = periodRes.bp || {};
@@ -374,8 +371,7 @@
     sh().main(
       '<button type="button" class="nx-link" data-act="more-back">← Ещё</button>' +
       '<article class="b-card">' +
-        '<p class="b-lbl" style="margin-top:0">Статистика</p>' +
-        '<p class="b-note">Поездки из D1: «отвёз» или трек. Партнёр в обороте, если цена больше нуля</p>' +
+        '<p class="b-lbl" style="margin-top:0">Статистика ' + helpBtn("st-intro") + "</p>" +
         '<div class="nx-cut-head" style="justify-content:space-between">' +
           '<button type="button" class="b-btn b-btn--sec b-btn--sm" data-act="st-prev" aria-label="Предыдущий месяц">‹</button>' +
           '<b id="statsMonthLabel">' + esc(periodTitle()) + "</b>" +
@@ -396,7 +392,7 @@
     sh().openSheet({
       title: "Расчёт по датам",
       id: "stats-range",
-      html: '<p class="b-note">Период любой длины, включая будущие записи. На экране те же полки и сравнение с прошлым отрезком такой же длины.</p>' +
+      html: '<p class="b-lbl" style="margin-top:0">Период ' + helpBtn("st-range") + "</p>" +
         '<div class="nx-pair">' +
           '<div><p class="b-note">С</p><label class="b-field"><input class="b-field__input" type="date" id="statsExpectFrom" value="' + esc(from) + '"></label></div>' +
           '<div><p class="b-note">По</p><label class="b-field"><input class="b-field__input" type="date" id="statsExpectTo" value="' + esc(to) + '"></label></div>' +

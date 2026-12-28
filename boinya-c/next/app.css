@@ -41,8 +41,9 @@ input, select, textarea {
 
 .nx {
   position: relative;
-  height: var(--tg-viewport-stable-height, 100dvh);
-  max-height: var(--tg-viewport-stable-height, 100dvh);
+  /* hot-fix: --nx-vh после visibility/pageshow, иначе чёрная полоса */
+  height: var(--nx-vh, var(--tg-viewport-stable-height, 100dvh));
+  max-height: var(--nx-vh, var(--tg-viewport-stable-height, 100dvh));
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -527,6 +528,50 @@ body.nx-kb .nx-sheet__body {
   font-weight: 600;
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* hot-fix: компактный кружок «?» у заголовков и строк себеса */
+.nx-help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  margin: 0 0 0 6px;
+  padding: 0;
+  border: 1px solid var(--b-line);
+  border-radius: 50%;
+  background: var(--b-surface-2);
+  color: var(--b-text-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: middle;
+  flex-shrink: 0;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.nx-rc-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.nx-rc-row__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.nx-rc-row__bot {
+  width: 100%;
 }
 
 select.b-field__input {

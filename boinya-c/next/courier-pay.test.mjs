@@ -103,6 +103,9 @@ test("ПП2 не входит в сбор и не спрашивает опла�
 
 test("статистика показывает ту же дорогу как выплату", () => {
   /* GB-41: ЗП-карточка — staff list; ставка курьера та же 4 BYN × доставки. */
-  assert.match(statsSrc, /4 BYN на каждую отвезено доставку/);
+  // hot-fix: пояснение уехало в HELP_DICT (кнопка ?), ставка та же
+  const appSrc = fs.readFileSync(path.join(dir, "app.js"), "utf8");
+  assert.match(appSrc, /4 BYN на каждую отвезено доставку/);
   assert.match(statsSrc, /periodRes\.staff|staffList/);
+  assert.match(statsSrc, /helpBtn\(["']st-wage["']\)/);
 });
