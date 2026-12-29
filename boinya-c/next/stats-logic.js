@@ -133,10 +133,26 @@
     return !setup.rentEntered;
   }
 
-  /* GB-41: галочка «Без налога» / no_tax. */
+  /* GB-41 / GB-50: налог 0% по умолчанию; 20% только если no_tax явно выключен. */
   function statsNoTaxActive_(setup) {
     setup = setup || {};
-    return !!(setup.noTax || setup.no_tax);
+    if (setup.noTax === true || setup.no_tax === 1 || setup.no_tax === "1") return true;
+    if (setup.noTax === false || setup.no_tax === 0 || setup.no_tax === "0") return false;
+    return true;
+  }
+
+  /* GB-50: владелец Арсений Хотько — для блока «Мой доход». */
+  function statsIsOwnerPerson_(name, id) {
+    var n = String(name || "").trim().toLowerCase().replace(/ё/g, "е");
+    if (/арсени|hotko|хотько/.test(n)) return true;
+    var tid = String(id || "").trim();
+    return tid === "827069099";
+  }
+
+  /* GB-50: CAC — только с янв 2027 и при заполненном источнике. */
+  function statsCacReady_(monthKey) {
+    var mk = String(monthKey || "").slice(0, 7);
+    return /^\d{4}-\d{2}$/.test(mk) && mk >= "2027-01";
   }
 
   function statsClean_(turnover, cost) {
@@ -540,6 +556,7 @@
     statsMonthSpan_: statsMonthSpan_,
     statsPrevCalendarMonth_: statsPrevCalendarMonth_,
     statsPrevEqualPeriod_: statsPrevEqualPeriod_,
+    statsInclusiveDays_: statsInclusiveDays_,
     statsFmtDay_: statsFmtDay_,
     statsPctDelta_: statsPctDelta_,
     statsScreen_: statsScreen_,
@@ -555,6 +572,8 @@
     statsNoRentActive_: statsNoRentActive_,
     statsNoRentCheckboxOn_: statsNoRentCheckboxOn_,
     statsNoTaxActive_: statsNoTaxActive_,
+    statsIsOwnerPerson_: statsIsOwnerPerson_,
+    statsCacReady_: statsCacReady_,
     statsExpectedNumbers_: statsExpectedNumbers_,
     statsExpectedRows_: statsExpectedRows_,
     statsVisiblePartners_: statsVisiblePartners_,

@@ -26,7 +26,8 @@ test("stats UI: поле рекламы и строка вычета", () => {
   assert.match(ui, /st-ads-save/);
   assert.match(ui, /getStatsAdsExpense/);
   assert.match(ui, /saveStatsAdsExpense/);
-  assert.match(ui, /Прибыль за вычетом рекламы/);
+  // GB-50: реклама до налога — строка «Прибыль до налога», не «за вычетом рекламы»
+  assert.match(ui, /Прибыль до налога|Прибыль за вычетом рекламы/);
   assert.match(ui, /statsAdsAmount/);
 });
 

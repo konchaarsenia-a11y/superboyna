@@ -19797,7 +19797,8 @@ async function buildStatsFormulaD1_(env, params, res) {
     // GB-38: плюс строки date_iso в DD.MM.YYYY (старые заказы); окно режем после normalize
     const got = await Promise.all([
       env.DB.prepare(
-        "SELECT date_iso, client, match_key, segment, source, status, note, basket_json, meta_json FROM orders WHERE (" +
+        // GB-50: id в SELECT — два заказа одного клиента в день не сливаются
+        "SELECT id, date_iso, client, match_key, segment, source, status, note, basket_json, meta_json FROM orders WHERE (" +
           "(date_iso >= ? AND date_iso <= ?) OR " +
           "(length(date_iso) = 10 AND substr(date_iso, 3, 1) = '.' AND substr(date_iso, 6, 1) = '.')" +
           ") AND lower(coalesce(status, '')) NOT IN ('cancelled', 'deleted') ORDER BY date_iso LIMIT 8000"
@@ -19860,8 +19861,10 @@ async function buildStatsFormulaD1_(env, params, res) {
     const units = statsUnitsD1_(basket, costs);
     const slot = src === "pp" ? parseForcedPpSlotD1_(meta.ppSlot || meta.deliverySlot, meta.deliveriesN) || 0 : 0;
     const paid = src === "pp" ? normPaidFlagD1_(meta.paid != null && meta.paid !== "" ? meta.paid : meta.ppPaid) : "";
+    const orderId = String(row.id || "").trim();
     const ev = {
       ck: ck,
+      orderId: orderId,
       iso: iso,
       src: src,
       delivered: delivered,
@@ -19876,14 +19879,22 @@ async function buildStatsFormulaD1_(env, params, res) {
       paid: paid,
       payDue: Number(meta.payDue) || 0,
       payMoved: String(meta.payMoved || ""),
-      basketN: basket.length
+      basketN: basket.length,
+      // GB-50 CAC: канал привлечения с карточки БП (meta или тег [ACQUIRE:] в note)
+      acquireSource: (function () {
+        var a = String(meta.acquireSource || meta.clientSource || meta.sourceChannel || "").trim();
+        if (a) return a;
+        var m = String(row.note || "").match(/\[ACQUIRE:([^\]]+)\]/i);
+        return m ? String(m[1] || "").trim() : "";
+      })()
     };
-    const dedupe = iso + "|" + ck;
-    const prev = byKey[dedupe];
-    if (!prev) {
+    // GB-50: события по order_id — ПП и розница одного клиента в один день оба в статистике
+    const dedupe = orderId ? iso + "|o:" + orderId : iso + "|" + ck;
+    if (!byKey[dedupe]) {
       byKey[dedupe] = ev;
       continue;
     }
+    const prev = byKey[dedupe];
     const keep = ev.basketN > prev.basketN || (ev.basketN === prev.basketN && ev.price > prev.price) ? ev : prev;
     const other = keep === ev ? prev : ev;
     keep.delivered = !!(keep.delivered || other.delivered);
@@ -19908,6 +19919,8 @@ async function buildStatsFormulaD1_(env, params, res) {
   const rolled = statsFormulaRollupD1_(events, { fromIso: from, toIso: to, monthKey: monthRaw });
   rolled.rows = events.length;
   rolled.byDay = statsFormulaByDayD1_(events, rolled.from || from, rolled.to || to);
+  // GB-50: события для formulaEconomy_ / CAC на фронте
+  rolled.events = events;
   return rolled;
 }
 
@@ -20098,6 +20111,105 @@ async function buildStatsFromD1_(params, env) {
     clean: parts.clean,
     deliveries: formula.N
   };
+  // GB-50: восстановить БП через formulaEconomy_ на фронте (rows + converted)
+  try {
+    const events = Array.isArray(formula.events) ? formula.events : [];
+    const ecoRows = [];
+    const byCk = Object.create(null);
+    for (let ei = 0; ei < events.length; ei++) {
+      const ev = events[ei] || {};
+      ecoRows.push({
+        ck: ev.ck,
+        name: ev.ck,
+        iso: ev.iso,
+        src: ev.src,
+        delivered: !!ev.delivered,
+        price: Number(ev.price) || 0,
+        S: Number(ev.S) || 0,
+        G: Number(ev.G) || 0,
+        P: Number(ev.P) || 0,
+        missingBasket: !!ev.missingBasket,
+        slot: Number(ev.slot) || 0,
+        paid: ev.paid || "",
+        partner: "",
+        partnerPays: false,
+        acquireSource: ev.acquireSource || ""
+      });
+      if (!byCk[ev.ck]) byCk[ev.ck] = { bp: [], pp: [], acquireSource: "" };
+      if (ev.src === "bp") byCk[ev.ck].bp.push(ev.iso);
+      if (ev.src === "pp") byCk[ev.ck].pp.push(ev.iso);
+      if (ev.acquireSource && !byCk[ev.ck].acquireSource) byCk[ev.ck].acquireSource = ev.acquireSource;
+    }
+    const converted = Object.create(null);
+    let toPp = 0;
+    const cks = Object.keys(byCk);
+    for (let ci = 0; ci < cks.length; ci++) {
+      const cl = byCk[cks[ci]];
+      if (cl.bp.length && cl.pp.length) {
+        cl.pp.sort();
+        converted[cks[ci]] = cl.pp[0];
+        toPp += 1;
+      }
+    }
+    shell.formulaEconomy = {
+      ok: true,
+      monthKey: monthKey,
+      rows: ecoRows,
+      converted: converted
+    };
+    shell.bp = {
+      toPp: toPp,
+      bp1: 0,
+      bp2: 0,
+      final: 0,
+      oneWeek: 0,
+      extended: 0,
+      doneWeek: 0
+    };
+    // GB-50 CAC: с янв 2027, источник «Реклама»
+    let adsAmt = 0;
+    try {
+      const ads = await getStatsAdsExpense_({ month: monthKey }, env);
+      adsAmt = ads && ads.entered ? Number(ads.amount) || 0 : 0;
+    } catch (eAds) {
+      adsAmt = 0;
+    }
+    if (monthKey >= "2027-01") {
+      let bpAds = 0;
+      let bpAdsToPp = 0;
+      for (let ci = 0; ci < cks.length; ci++) {
+        const cl = byCk[cks[ci]];
+        if (!cl.bp.length) continue;
+        const src = String(cl.acquireSource || "").trim().toLowerCase();
+        if (src !== "реклама" && src !== "ads" && src !== "reklama") continue;
+        bpAds += 1;
+        if (converted[cks[ci]]) bpAdsToPp += 1;
+      }
+      if (bpAds > 0 || adsAmt > 0) {
+        shell.cac = {
+          ads: adsAmt,
+          bpAds: bpAds,
+          costPerBp: bpAds > 0 ? Math.round((adsAmt / bpAds) * 100) / 100 : null,
+          toPp: bpAdsToPp,
+          toPpPct: bpAds > 0 ? Math.round((bpAdsToPp / bpAds) * 100) + "%" : "",
+          cac: bpAdsToPp > 0 ? Math.round((adsAmt / bpAdsToPp) * 100) / 100 : null,
+          noData: false
+        };
+      } else {
+        shell.cac = { noData: true };
+      }
+    } else {
+      shell.cac = { noData: true };
+    }
+  } catch (eEco) {
+    shell.formulaEconomy = null;
+    shell.bp = {};
+    shell.cac = { noData: true };
+  }
+  // не отдаём сырые events на клиент
+  try {
+    delete shell.formula.events;
+  } catch (eDel) {}
   shell.cachedAt = new Date().toISOString();
   return shell;
 }
@@ -29793,13 +29905,18 @@ async function rememberBpCardFromOrder_(params, env) {
     const kindRawBp = String(survey.bpKind || params.bpKind || "free").toLowerCase();
     const kindBp = kindRawBp === "cost" || kindRawBp === "paid" ? "cost" : "free";
     row.bpKind = kindBp;
+    // GB-50: источник клиента для CAC
+    const acquire = String(params.acquireSource || survey.acquireSource || "").trim();
+    if (acquire) row.acquireSource = acquire;
     const base = String(params.wishes || params.note || "")
       .replace(/\[BPW:[^\]]*\]/gi, "")
       .replace(/\[BPKIND:[^\]]*\]/gi, "")
+      .replace(/\[ACQUIRE:[^\]]*\]/gi, "")
       .replace(/\s+/g, " ")
       .trim();
     /* t516u-clients #10: теги недели и вида на новой карточке БП. */
-    row.wishes = (base + " [BPW:" + weeks + "][BPKIND:" + kindBp + "]").trim();
+    row.wishes = (base + " [BPW:" + weeks + "][BPKIND:" + kindBp + "]" +
+      (acquire ? "[ACQUIRE:" + acquire + "]" : "")).trim();
   }
   const saved = await upsertSubscription_(row, env);
   const needSurvey =
@@ -30076,6 +30193,17 @@ async function upsertSubscription_(params, env) {
   if (params.bpOutcome != null) row.bpOutcome = String(params.bpOutcome || "").trim();
   if (params.bpKind != null) row.bpKind = String(params.bpKind || "").trim();
   if (params.bpDoneAt != null) row.bpDoneAt = String(params.bpDoneAt || "").trim();
+  // GB-50: источник для CAC
+  if (params.acquireSource != null) {
+    row.acquireSource = String(params.acquireSource || "").trim();
+    row.wishes = String(row.wishes || "")
+      .replace(/\[ACQUIRE:[^\]]*\]/gi, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (row.acquireSource) {
+      row.wishes = (row.wishes + " [ACQUIRE:" + row.acquireSource + "]").trim();
+    }
+  }
   if (params.bpWeeks != null && params.bpWeeks !== "") {
     row.bpWeeks = String(params.bpWeeks) === "2" ? "2" : "1";
     row.bpWeeksSet = true;

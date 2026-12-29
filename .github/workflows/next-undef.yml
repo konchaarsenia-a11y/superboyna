@@ -122,3 +122,5 @@ jobs:
         run: node --test boinya-c/next/gb41-stats.test.mjs
       - name: GB-50 block2 deliveries / wages / week staff
         run: node --test boinya-c/next/gb50-block2.test.mjs
+      - name: GB-50 stats UI / amort / ads / CAC
+        run: node --test boinya-c/next/gb50-stats-ui.test.mjs

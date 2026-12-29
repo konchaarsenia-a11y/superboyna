@@ -63,12 +63,13 @@
     return '<div class="nx-line' + (wait ? " nx-line--wait" : "") + '"><span>' + esc(label) + '</span><b class="nx-stat__num">' + esc(val) + delta + "</b></div>";
   }
 
-  function closeOf(roll, pack, monthKey, setup) {
+  function closeOf(roll, pack, monthKey, setup, extra) {
     try {
       if (!roll || roll.ok === false || roll.revenue == null || !formulas() || !formulas().formulaClose_) return null;
       setup = setup || {};
+      extra = extra || {};
       // GB-38: no_rent / аренда из setup месяца статистики
-      // GB-41: noTax → налог 0
+      // GB-50: счета light/pack/amort/smm/other как formulaMonth_; реклама до налога
       return formulas().formulaClose_({
         monthKey: monthKey || "",
         revenue: roll.revenue,
@@ -76,9 +77,17 @@
         rows: (pack && pack.expenses) || [],
         repairs: (pack && pack.amort) || [],
         noRent: L().statsNoRentActive_ ? L().statsNoRentActive_(setup) : !!(setup.noRent || setup.no_rent),
-        noTax: L().statsNoTaxActive_ ? L().statsNoTaxActive_(setup) : !!(setup.noTax || setup.no_tax),
+        noTax: L().statsNoTaxActive_ ? L().statsNoTaxActive_(setup) : true,
         setupRentEntered: !!(setup.rentEntered && !(setup.noRent || setup.no_rent)),
-        setupRent: setup.rent
+        setupRent: setup.rent,
+        lightBill: setup.lightBill,
+        packBill: setup.packBill,
+        amortBill: setup.amort,
+        smm: setup.smm,
+        other: setup.other,
+        adsAmount: extra.adsAmount || 0,
+        periodDays: extra.periodDays,
+        monthDays: extra.monthDays
       });
     } catch (eClose) { return null; }
   }
@@ -91,12 +100,13 @@
 
   function bpBlock(title, block) {
     block = block || {};
-    return '<p class="b-lbl">' + esc(title) + "</p>" +
+    var html = '<p class="b-lbl">' + esc(title) + "</p>" +
       line("Переход в ПП", convText(block.conv)) +
       line("Потрачено на БП", moneyText(block.spent)) +
       line("Чистые с перешедших", moneyText(block.net)) +
-      line("БП без перехода", moneyText(block.outside)) +
-      line("Окупаемость", moneyText(block.payback));
+      line("БП без перехода", moneyText(block.outside));
+    // GB-50: окупаемость партнёров не показываем (отложено)
+    return html;
   }
 
   function economyOf(res) {
@@ -158,8 +168,19 @@
     var prevRoll = prevRes && prevRes.formula ? prevRes.formula : null;
     var now = monthOf(roll, meta.setup);
     var before = monthOf(prevRoll, meta.prevSetup);
-    var closed = closeOf(roll, meta.expenses, meta.billMonth, meta.setup);
-    var beforeClose = closeOf(prevRoll, meta.prevExpenses, meta.prevBillMonth, meta.prevSetup);
+    // GB-50: свой период — пропорция дней; реклама уходит в formulaClose_ до налога
+    var adsAmount = meta.adsEntered ? Number(meta.adsAmount) || 0 : 0;
+    var adsPrevAmount = meta.prevAdsEntered ? Number(meta.prevAdsAmount) || 0 : 0;
+    var periodDays = meta.periodDays != null ? Number(meta.periodDays) : null;
+    var monthDays = meta.monthDays != null ? Number(meta.monthDays) : null;
+    var closed = closeOf(roll, meta.expenses, meta.billMonth, meta.setup, {
+      adsAmount: adsAmount,
+      periodDays: periodDays,
+      monthDays: monthDays
+    });
+    var beforeClose = closeOf(prevRoll, meta.prevExpenses, meta.prevBillMonth, meta.prevSetup, {
+      adsAmount: adsPrevAmount
+    });
     var legacy = L().statsScreen_(periodRes, null);
     if (meta.bpSource && meta.bpSource !== periodRes) {
       var bpScreen = L().statsScreen_(meta.bpSource, null);
@@ -170,13 +191,9 @@
     if (meta.stale) {
       html += '<article class="b-card" style="margin-bottom:12px"><p class="b-note">Бэкенд без среза факта, цифры могут быть старыми.</p></article>';
     }
-    /* stats-ads-expense-h1: реклама вычитается из итога прибыли на экране, формулы close не меняем. */
-    var adsAmount = meta.adsEntered ? Number(meta.adsAmount) || 0 : 0;
-    var adsPrevAmount = meta.prevAdsEntered ? Number(meta.prevAdsAmount) || 0 : 0;
-    var profitBase = closed ? closed.afterTax : (now ? now.profit : null);
-    var profitPrevBase = beforeClose ? beforeClose.afterTax : (before ? before.profit : null);
-    var profitShown = profitBase != null ? L().statsProfitAfterAds_(profitBase, adsAmount) : null;
-    var profitPrevShown = profitPrevBase != null ? L().statsProfitAfterAds_(profitPrevBase, adsPrevAmount) : null;
+    /* GB-50: прибыль уже с рекламой до налога внутри close */
+    var profitShown = closed ? closed.afterTax : (now ? now.profit : null);
+    var profitPrevShown = beforeClose ? beforeClose.afterTax : (before ? before.profit : null);
     html += '<article class="b-card"><p class="b-lbl" style="margin-top:0">Главное ' + helpBtn("st-main-pct") + helpBtn("st-main-trip") + "</p>";
     if (meta.compare) html += '<p class="b-note">' + esc(meta.compare) + "</p>";
     if (!now) {
@@ -235,15 +252,21 @@
     html += "</article>";
 
     html += '<article class="b-card" style="margin-top:12px"><p class="b-lbl" style="margin-top:0">Расходы месяца ' + helpBtn("st-bills") + "</p>";
-    if (meta.rangeBills) html += '<p class="b-note">Суммы за месяц целиком, диапазон дат их не делит.</p>';
+    // GB-50: неполный период — аренда/амортизация/реклама пропорционально дням
+    if (meta.rangeBills && periodDays && monthDays && periodDays < monthDays) {
+      html += '<p class="b-note">Свой период: аренда, месячные расходы, амортизация и реклама × ' +
+        esc(String(periodDays)) + "/" + esc(String(monthDays)) + " дней.</p>";
+    } else if (meta.rangeBills) {
+      html += '<p class="b-note">Суммы за месяц целиком, диапазон дат их не делит.</p>';
+    }
     /* GB-38: галочка «Аренды нет» + ввод аренды через saveStatsMonthMoney */
     var setupRent = meta.setup || {};
     var noRentOn = L().statsNoRentCheckboxOn_ ? L().statsNoRentCheckboxOn_(setupRent) : (!setupRent.rentEntered || !!(setupRent.noRent || setupRent.no_rent));
     if (rentUnlocked) noRentOn = false;
     html += '<label class="b-note" style="display:flex;gap:8px;align-items:center;margin:8px 0 6px">' +
       '<input type="checkbox" id="statsNoRent" data-act="st-no-rent"' + (noRentOn ? " checked" : "") + '> Аренды нет</label>';
-    /* GB-41: галочка «Без налога» рядом с арендой. */
-    var noTaxOn = L().statsNoTaxActive_ ? L().statsNoTaxActive_(setupRent) : !!(setupRent.noTax || setupRent.no_tax);
+    /* GB-50: налог 0% по умолчанию; галочка «Без налога» включена, пока не снимут. */
+    var noTaxOn = L().statsNoTaxActive_ ? L().statsNoTaxActive_(setupRent) : true;
     html += '<label class="b-note" style="display:flex;gap:8px;align-items:center;margin:8px 0 6px">' +
       '<input type="checkbox" id="statsNoTax" data-act="st-no-tax"' + (noTaxOn ? " checked" : "") + '> Без налога</label>';
     if (!noRentOn) {
@@ -265,16 +288,15 @@
       html += line("Амортизация", moneyText(closed.amort));
       if (closed.amortNote) html += '<p class="b-note">' + esc(closed.amortNote) + "</p>";
       html += line("Остаток доставки в чистое", moneyText(closed.deliveryRest), "st-delivery-rest");
-      /* GB-41: при noTax — «не облагается», иначе 20%. */
+      /* GB-50: реклама до налога */
+      html += line("Реклама", meta.adsEntered ? moneyText(closed.ads != null ? closed.ads : adsAmount) : "не введено", "st-ads");
+      html += line("Прибыль до налога", moneyText(closed.profit));
       if (closed.noTax || closed.taxLabel === "не облагается") {
         html += line("Налог", "не облагается");
       } else {
         html += line("Налог 20%", moneyText(closed.tax));
       }
       html += line("Прибыль после налога", moneyText(closed.afterTax));
-      /* stats-ads-expense-h1: строка Реклама + итог за вычетом; ввод хранится в D1 stats_ads_expense. */
-      html += line("Реклама", meta.adsEntered ? moneyText(adsAmount) : "не введено", "st-ads");
-      html += line("Прибыль за вычетом рекламы", moneyText(profitShown));
       html += '<label class="b-field"><span class="b-field__label">Реклама, BYN</span>' +
         '<input class="b-field__input" type="number" inputmode="decimal" step="0.01" min="0" id="statsAdsAmount" value="' +
         esc(meta.adsEntered ? String(adsAmount) : "") + '"></label>';
@@ -313,6 +335,41 @@
       if (periodRes.staffCost != null) html += line("Всего ЗП", moneyText(periodRes.staffCost));
     }
     html += '<p class="b-note">' + esc((roll && roll.wageNote) || "Показаны только сотрудники с начислением больше нуля.") + "</p>";
+    html += "</article>";
+
+    // GB-50: Мой доход = прибыль владельца + ЗП ролей Арсения Хотько
+    var ownerWage = 0;
+    for (var ow = 0; ow < staffList.length; ow++) {
+      var ost = staffList[ow] || {};
+      if (L().statsIsOwnerPerson_ && L().statsIsOwnerPerson_(ost.name, ost.id)) {
+        ownerWage += Number(ost.wage) || 0;
+      }
+    }
+    ownerWage = Math.round(ownerWage * 100) / 100;
+    var ownerProfit = closed && closed.afterTax != null ? Number(closed.afterTax) : null;
+    var ownerTotal = ownerProfit != null ? Math.round((ownerProfit + ownerWage) * 100) / 100 : null;
+    html += '<article class="b-card" style="margin-top:12px"><p class="b-lbl" style="margin-top:0">Мой доход</p>';
+    html += line("Прибыль владельца", moneyText(ownerProfit));
+    html += line("ЗП ролей владельца", moneyText(ownerWage));
+    html += line("Итого у владельца", moneyText(ownerTotal));
+    html += '<p class="b-note">ЗП нарезчика, сборщика и курьера, если эти роли выполнял Арсений Хотько.</p>';
+    html += "</article>";
+
+    // GB-50 CAC: с янв 2027 при заполненном источнике
+    var cac = periodRes.cac || meta.cac || null;
+    html += '<article class="b-card" style="margin-top:12px"><p class="b-lbl" style="margin-top:0">Стоимость клиента из рекламы</p>';
+    if (!L().statsCacReady_ || !L().statsCacReady_(meta.billMonth || periodRes.monthKey)) {
+      html += line("CAC", "нет данных");
+      html += '<p class="b-note">Считается с января 2027 для клиентов с заполненным источником.</p>';
+    } else if (!cac || cac.noData) {
+      html += line("CAC", "нет данных");
+    } else {
+      html += line("Расходы на рекламу", moneyText(cac.ads));
+      html += line("БП из рекламы", String(cac.bpAds != null ? cac.bpAds : "нет данных"));
+      html += line("Стоимость одного БП", moneyText(cac.costPerBp));
+      html += line("Перешли в ПП", cac.toPp != null ? (String(cac.toPp) + (cac.toPpPct ? ", " + cac.toPpPct : "")) : "нет данных");
+      html += line("CAC", moneyText(cac.cac));
+    }
     html += "</article>";
 
     var econ = economyOf(meta.bpSource) || economyOf(periodRes);
@@ -553,6 +610,13 @@
       }
       var monthNow = rangeGot[2];
       var rangeAds = adsMeta_(rangeGot[7], rangeGot[8]);
+      // GB-50: пропорция дней периода к дням месяца счёта
+      var periodDaysN = L().statsInclusiveDays_ ? L().statsInclusiveDays_(view.from, view.to) : 0;
+      var monthDaysN = 0;
+      if (/^\d{4}-\d{2}$/.test(rangeBill)) {
+        var lastD = new Date(Date.UTC(Number(rangeBill.slice(0, 4)), Number(rangeBill.slice(5, 7)), 0)).getUTCDate();
+        monthDaysN = lastD || 0;
+      }
       paint(ranged, rangeGot[1], {
         title: L().statsFmtDay_(view.from) + "–" + L().statsFmtDay_(view.to),
         compare: rangeGot[1] ? compareCaption(rangePrev) : "",
@@ -565,6 +629,8 @@
         expenses: rangeGot[5],
         prevExpenses: rangeGot[6],
         rangeBills: true,
+        periodDays: periodDaysN,
+        monthDays: monthDaysN,
         adsAmount: rangeAds.adsAmount,
         adsEntered: rangeAds.adsEntered,
         prevAdsAmount: rangeAds.prevAdsAmount,
