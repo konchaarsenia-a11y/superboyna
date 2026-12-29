@@ -120,3 +120,5 @@ jobs:
         run: node --test boinya-c/next/gb44-price-sebes.test.mjs
       - name: GB-41 stats D1 / no_tax / staff wages
         run: node --test boinya-c/next/gb41-stats.test.mjs
+      - name: GB-50 block2 deliveries / wages / week staff
+        run: node --test boinya-c/next/gb50-block2.test.mjs

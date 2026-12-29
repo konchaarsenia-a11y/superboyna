@@ -1143,7 +1143,7 @@ const AUTH_OWNER_RE = new RegExp(
 const AUTH_TABS_ORDERS = ["orderScreen", "clientsScreen", "subsScreen", "subDetailScreen"];
 const AUTH_TAB_RULES = [
   // orders-pack2: #25 — завершение недели по отдельному доступу
-  { re: /^(finishFullWeek[A-Za-z]*|getFinishWeekStatus|getWeekBannerState)$/i, tabs: ["finishWeekScreen"] },
+  { re: /^(finishFullWeek[A-Za-z]*|getFinishWeekStatus|getWeekBannerState|getWeekStaffGaps)$/i, tabs: ["finishWeekScreen"] },
   /* stats-ads-expense-h1: get/save рекламы за месяц статистики (отдельная D1-таблица). */
   { re: /^(getStats|getExpectedProfit|exportStats|listStatsStaff|saveStatsStaff|deleteStatsStaff|setStatsCutterEnabled|getStatsMonthSetup|saveStatsMonthMoney|saveStatsRoles|getStatsAdsExpense|saveStatsAdsExpense)$/i, tabs: ["statsScreen"] },
   { re: /^saveRetailPrices$/i, tabs: ["retailPriceScreen"] },
@@ -2219,6 +2219,8 @@ async function handleAction_(action, params, env, url, ctx, request) {
   if (a === "saveAssemblyAssembler") return saveAssemblyAssembler_(params, env, ctx);
   if (a === "saveAssemblyDry") return saveAssemblyDry_(params, env);
   if (a === "listCuttingWages") return listCuttingWages_(params, env);
+  // GB-50: дни недели без нарезчика/сборщика перед закрытием
+  if (a === "getWeekStaffGaps") return getWeekStaffGaps_(params, env);
   if (a === "saveStatsMonthMoney") return saveStatsMonthMoney_(params, env);
   if (a === "saveStatsAdsExpense") return saveStatsAdsExpense_(params, env);
   if (a === "saveStatsRoles") return saveStatsRoles_(params, env);
@@ -4428,8 +4430,9 @@ async function saveStatsAdsExpense_(params, env) {
 function cutterDayWage_(G, P, N) {
   const g = Number(G) || 0;
   const p = Number(P) || 0;
-  const n = Number(N) || 0;
-  return Math.round((2.5 * (g / 100) + 0.5 * p + 3 * n) * 100) / 100;
+  // GB-50: 3×N убран из ЗП нарезчика — сборку платит только assembly_day_wage
+  void N;
+  return Math.round((2.5 * (g / 100) + 0.5 * p) * 100) / 100;
 }
 
 async function ensureCuttingWage_(env) {
@@ -4647,6 +4650,114 @@ async function saveAssemblyAssembler_(params, env, ctx) {
     countsInProfit: false,
     deployMarker: "ceh-pack-h1.12b"
   };
+}
+
+/* GB-50: дни текущей недели с нарезкой/доставками без назначенного нарезчика или сборщика. */
+async function getWeekStaffGaps_(params, env) {
+  const gaps = [];
+  if (!env || !env.DB) return { status: "error", message: "нет базы", gaps: [] };
+  await ensureCuttingWage_(env);
+  await ensureAssemblyWage_(env);
+  try { await ensureDeliveriesSchema_(env); } catch (eEns) {}
+  let people = [];
+  try {
+    const staff = await listCuttingStaff_(params || {}, env);
+    people = (staff && staff.people) || [];
+  } catch (eP) {
+    people = [];
+  }
+  const days = WEEK_DAYS.slice(0, 7);
+  for (let i = 0; i < days.length; i++) {
+    const day = days[i];
+    let iso = "";
+    try {
+      const info = await dayDateInfo_(env, day);
+      iso = String((info && info.iso) || "").slice(0, 10);
+    } catch (eIso) {
+      iso = "";
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue;
+
+    let hasCut = false;
+    let cutSnap = null;
+    try {
+      cutSnap = await getSnapRaw_(env, "cutting:" + day);
+    } catch (eCut) {
+      cutSnap = null;
+    }
+    if (cutSnap && (cutSnap.completion || (Array.isArray(cutSnap.items) && cutSnap.items.length))) hasCut = true;
+
+    let cutRow = null;
+    try {
+      cutRow = await env.DB.prepare(
+        "SELECT cutter_id, cutter_name, g, p FROM cutting_day_wage WHERE iso = ?"
+      )
+        .bind(iso)
+        .first();
+    } catch (eCr) {
+      cutRow = null;
+    }
+    if (cutRow && ((Number(cutRow.g) || 0) > 0 || (Number(cutRow.p) || 0) > 0)) hasCut = true;
+    const hasCutter =
+      !!(cutRow && String(cutRow.cutter_id || cutRow.cutter_name || "").trim()) ||
+      !!(cutSnap && cutSnap.cutter && String(cutSnap.cutter.id || cutSnap.cutter.name || "").trim());
+
+    let hasDel = false;
+    try {
+      const d = await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM deliveries WHERE date_iso = ? AND delivered = 1"
+      )
+        .bind(iso)
+        .first();
+      hasDel = (Number(d && d.n) || 0) > 0;
+    } catch (eD) {
+      hasDel = false;
+    }
+    if (!hasDel) {
+      try {
+        const asmSnap = await getSnapRaw_(env, "assembly:" + day);
+        if (asmSnap && Array.isArray(asmSnap.clients) && asmSnap.clients.length) hasDel = true;
+      } catch (eA) {}
+    }
+    if (!hasDel) {
+      try {
+        const o = await env.DB.prepare(
+          "SELECT COUNT(*) AS n FROM orders WHERE status = 'active' AND date_iso = ?"
+        )
+          .bind(iso)
+          .first();
+        hasDel = (Number(o && o.n) || 0) > 0;
+      } catch (eO) {}
+    }
+
+    let asmRow = null;
+    try {
+      asmRow = await env.DB.prepare(
+        "SELECT assembler_id, assembler_name FROM assembly_day_wage WHERE iso = ?"
+      )
+        .bind(iso)
+        .first();
+    } catch (eAr) {
+      asmRow = null;
+    }
+    let asmSnap = null;
+    try {
+      asmSnap = await getSnapRaw_(env, "assembly:" + day);
+    } catch (eAs) {
+      asmSnap = null;
+    }
+    const hasAssembler =
+      !!(asmRow && String(asmRow.assembler_id || asmRow.assembler_name || "").trim()) ||
+      !!(asmSnap && asmSnap.assembler && String(asmSnap.assembler.id || asmSnap.assembler.name || "").trim());
+
+    if (hasCut && !hasCutter) {
+      gaps.push({ day: day, iso: iso, role: "cutter", label: "нарезчик" });
+    }
+    if (hasDel && !hasAssembler) {
+      gaps.push({ day: day, iso: iso, role: "assembler", label: "сборщик" });
+    }
+  }
+  return { status: "success", gaps: gaps, people: people };
 }
 
 async function listCuttingWages_(params, env) {
@@ -13610,28 +13721,15 @@ async function rebuildCourierDay_(env, day) {
     if (da !== db) return da - db;
     return String((a && a.name) || "").localeCompare(String((b && b.name) || ""), "ru");
   });
-  // merge deliveries table (только текущий date_iso)
+  // merge deliveries table (только текущий date_iso); GB-50: order_id или алиас
   if (info.iso) {
-    const dq = await env.DB.prepare("SELECT match_key, delivered FROM deliveries WHERE date_iso = ?")
-      .bind(info.iso)
-      .all();
-    const flags = Object.create(null);
-    (dq.results || []).forEach(function (r) {
-      // и nick, и legacy ключ строки deliveries
-      matchKeyAliases_(r.match_key).forEach(function (k) {
-        flags[k] = !!r.delivered;
-      });
-      flags[String(r.match_key || "")] = !!r.delivered;
-    });
-    clients.forEach(function (c) {
-      const aliases = matchKeyAliases_(c.matchKey || c.name);
-      for (var ai = 0; ai < aliases.length; ai++) {
-        if (aliases[ai] in flags) {
-          c.delivered = !!flags[aliases[ai]];
-          break;
-        }
-      }
-    });
+    try { await ensureDeliveriesSchema_(env); } catch (eEns) {}
+    try {
+      const dq = await env.DB.prepare("SELECT match_key, delivered, order_id FROM deliveries WHERE date_iso = ?")
+        .bind(info.iso)
+        .all();
+      applyDeliveryFlagsToClients_(clients, (dq && dq.results) || []);
+    } catch (eDelFlag) {}
   }
   await putSnap_(env, "courier:" + day, {
     status: "success",
@@ -14904,32 +15002,28 @@ async function overlayCourierByDate_(env, day, hit) {
   } catch (eQ) {
     return hit;
   }
-  const flags = Object.create(null);
+  let delivRows = [];
   try {
+    await ensureDeliveriesSchema_(env);
     const dq = await env.DB.prepare(
-      "SELECT match_key, delivered FROM deliveries WHERE date_iso = ?"
+      "SELECT match_key, delivered, order_id FROM deliveries WHERE date_iso = ?"
     )
       .bind(iso)
       .all();
-    ((dq && dq.results) || []).forEach(function (r) {
-      matchKeyAliases_(r.match_key).forEach(function (k) { flags[k] = !!r.delivered; });
-    });
-  } catch (eFlag) {}
+    delivRows = (dq && dq.results) || [];
+  } catch (eFlag) {
+    delivRows = [];
+  }
   const incoming = rows.map(function (r) {
     const c = clientFromRow_(r);
     c.id = r.id;
     c.orderId = r.id;
     c.dateIso = iso;
     c.day = day;
-    const aliases = matchKeyAliases_(c.matchKey || c.name);
-    for (let i = 0; i < aliases.length; i++) {
-      if (aliases[i] in flags) {
-        c.delivered = !!flags[aliases[i]];
-        break;
-      }
-    }
     return c;
   });
+  // GB-50: статус по order_id, иначе по алиасу (старые строки)
+  applyDeliveryFlagsToClients_(incoming, delivRows);
   let list = courierMergeDateRows_(hit.clients || [], incoming, iso);
   try {
     const orders = await openDatedPartnerOrders_(env);
@@ -18672,6 +18766,93 @@ function shapeNudgeDeliveredRows_(flagRows, orderRows) {
   return rows;
 }
 
+/* GB-50: deliveries.order_id — одна строка на заказ; старые алиасы читаются как раньше. */
+async function ensureDeliveriesSchema_(env) {
+  if (!env || !env.DB) return false;
+  if (env.__delivSchemaReady) return true;
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS deliveries (" +
+      "date_iso TEXT NOT NULL, match_key TEXT NOT NULL, delivered INTEGER DEFAULT 0, " +
+      "updated_at TEXT NOT NULL, order_id TEXT NOT NULL DEFAULT '', " +
+      "PRIMARY KEY (date_iso, match_key))"
+  ).run();
+  try {
+    await env.DB.prepare("ALTER TABLE deliveries ADD COLUMN order_id TEXT NOT NULL DEFAULT ''").run();
+  } catch (eOrdCol) {}
+  env.__delivSchemaReady = true;
+  return true;
+}
+
+/* GB-50: уникальная поездка = дата+order_id, иначе дата+нормализованный клиент. */
+function countUniqueDeliveryTrips_(rows) {
+  const seen = Object.create(null);
+  let n = 0;
+  (rows || []).forEach(function (r) {
+    if (!r) return;
+    const iso = String(r.date_iso || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+    const oid = String(r.order_id || "").trim();
+    const key = oid ? iso + "|o:" + oid : iso + "|c:" + normalizeMatchKey_(r.match_key);
+    if (!key || seen[key]) return;
+    seen[key] = true;
+    n += 1;
+  });
+  return n;
+}
+
+async function resolveDeliveryOrderId_(env, iso, aliases, params) {
+  const direct = String((params && (params.orderId || params.id)) || "").trim();
+  if (direct) return direct;
+  if (!env || !env.DB || !/^\d{4}-\d{2}-\d{2}$/.test(String(iso || "")) || !(aliases || []).length) return "";
+  try {
+    const q = await env.DB.prepare(
+      "SELECT id, client, match_key FROM orders WHERE status = 'active' AND date_iso = ?"
+    )
+      .bind(iso)
+      .all();
+    const rows = (q && q.results) || [];
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const rowAliases = matchKeyAliases_(r.match_key || r.client);
+      for (let j = 0; j < aliases.length; j++) {
+        if (rowAliases.indexOf(aliases[j]) >= 0) return String(r.id || "");
+      }
+    }
+  } catch (eRes) {}
+  return "";
+}
+
+/* GB-50: применить флаги доставок (order_id или алиас match_key — старые строки). */
+function applyDeliveryFlagsToClients_(clients, rows) {
+  const flags = Object.create(null);
+  const byOrder = Object.create(null);
+  (rows || []).forEach(function (r) {
+    if (!r) return;
+    const del = !!r.delivered;
+    matchKeyAliases_(r.match_key).forEach(function (k) {
+      flags[k] = del;
+    });
+    flags[String(r.match_key || "")] = del;
+    const oid = String(r.order_id || "").trim();
+    if (oid) byOrder[oid] = del;
+  });
+  (clients || []).forEach(function (c) {
+    if (!c) return;
+    const oid = String(c.orderId || c.id || "").trim();
+    if (oid && oid in byOrder) {
+      c.delivered = !!byOrder[oid];
+      return;
+    }
+    const aliases = matchKeyAliases_(c.matchKey || c.name);
+    for (let ai = 0; ai < aliases.length; ai++) {
+      if (aliases[ai] in flags) {
+        c.delivered = !!flags[aliases[ai]];
+        break;
+      }
+    }
+  });
+}
+
 async function listNudgeDeliveredDay_(params, env) {
   if (!env || !env.DB) return { status: "error", message: "no_d1" };
   const iso = String((params && (params.dateIso || params.date || params.ymd)) || "").trim();
@@ -18679,8 +18860,9 @@ async function listNudgeDeliveredDay_(params, env) {
   let flags = [];
   let orders = [];
   try {
+    await ensureDeliveriesSchema_(env);
     const fq = await env.DB.prepare(
-      "SELECT match_key, delivered FROM deliveries WHERE date_iso = ? AND delivered = 1"
+      "SELECT match_key, delivered, order_id FROM deliveries WHERE date_iso = ? AND delivered = 1"
     )
       .bind(iso)
       .all();
@@ -18718,17 +18900,22 @@ async function setDelivered_(params, env, ctx) {
     });
   }
   const now = new Date().toISOString();
+  // GB-50: одна строка на заказ (order_id), не по каждому алиасу
   if (iso) {
-    for (var ai = 0; ai < aliases.length; ai++) {
-      try {
+    try {
+      await ensureDeliveriesSchema_(env);
+      const orderId = await resolveDeliveryOrderId_(env, iso, aliases, params);
+      const mkWrite = mk || aliases[0] || String(client || "").trim();
+      if (mkWrite) {
         await env.DB.prepare(
-          `INSERT INTO deliveries (date_iso, match_key, delivered, updated_at) VALUES (?, ?, ?, ?)
-           ON CONFLICT(date_iso, match_key) DO UPDATE SET delivered=excluded.delivered, updated_at=excluded.updated_at`
+          `INSERT INTO deliveries (date_iso, match_key, delivered, updated_at, order_id) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(date_iso, match_key) DO UPDATE SET delivered=excluded.delivered, updated_at=excluded.updated_at,
+           order_id=CASE WHEN excluded.order_id != '' THEN excluded.order_id ELSE deliveries.order_id END`
         )
-          .bind(iso, aliases[ai], delivered ? 1 : 0, now)
+          .bind(iso, mkWrite, delivered ? 1 : 0, now, orderId || "")
           .run();
-      } catch (eDelW) {}
-    }
+      }
+    } catch (eDelW) {}
   }
   const snap = await getCourier_({ day: day }, env);
   (snap.clients || []).forEach(function (c) {
@@ -18976,16 +19163,21 @@ async function syncOpsWriteToD1_(action, params, env, proxied) {
     const info = await dayDateInfo_(env, day);
     if (info.iso && aliases.length) {
       const now = new Date().toISOString();
-      for (var di = 0; di < aliases.length; di++) {
-        try {
+      // GB-50: одна строка на заказ (как setDelivered_), не по алиасам
+      try {
+        await ensureDeliveriesSchema_(env);
+        const orderId = await resolveDeliveryOrderId_(env, info.iso, aliases, params);
+        const mkWrite = normalizeMatchKey_(params.matchKey || client) || aliases[0];
+        if (mkWrite) {
           await env.DB.prepare(
-            `INSERT INTO deliveries (date_iso, match_key, delivered, updated_at) VALUES (?, ?, ?, ?)
-             ON CONFLICT(date_iso, match_key) DO UPDATE SET delivered=excluded.delivered, updated_at=excluded.updated_at`
+            `INSERT INTO deliveries (date_iso, match_key, delivered, updated_at, order_id) VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(date_iso, match_key) DO UPDATE SET delivered=excluded.delivered, updated_at=excluded.updated_at,
+             order_id=CASE WHEN excluded.order_id != '' THEN excluded.order_id ELSE deliveries.order_id END`
           )
-            .bind(info.iso, aliases[di], delivered ? 1 : 0, now)
+            .bind(info.iso, mkWrite, delivered ? 1 : 0, now, orderId || "")
             .run();
-        } catch (eDw) {}
-      }
+        }
+      } catch (eDw) {}
       const paidStamp = String(params.paid || "").toLowerCase();
       if (paidStamp === "yes" || paidStamp === "no") {
         try { await stampOrderPaidOnDateD1_(env, info.iso, aliases, paidStamp); } catch (ePaid) {}
@@ -19789,12 +19981,14 @@ async function buildStatsStaffWagesD1_(env, month) {
     const to = month + "-31";
     let nDel = 0;
     try {
-      const row = await env.DB.prepare(
-        "SELECT COUNT(*) AS n FROM deliveries WHERE date_iso >= ? AND date_iso <= ? AND delivered = 1"
+      // GB-50: 4 BYN за уникальную поездку (дата+order_id, иначе дата+клиент), не COUNT(*)
+      await ensureDeliveriesSchema_(env);
+      const dq = await env.DB.prepare(
+        "SELECT date_iso, match_key, order_id FROM deliveries WHERE date_iso >= ? AND date_iso <= ? AND delivered = 1"
       )
         .bind(from, to)
-        .first();
-      nDel = Number(row && row.n) || 0;
+        .all();
+      nDel = countUniqueDeliveryTrips_((dq && dq.results) || []);
     } catch (eDel) {
       nDel = 0;
     }
@@ -19879,22 +20073,8 @@ async function buildStatsFromD1_(params, env) {
   const parts = statsFormulaPartsD1_(formula);
   formula.wageSplit = true;
   formula.wageNote =
-    "ЗП из нарезки/сборки по дням и 4 BYN на каждую отвезено доставку курьеру. В себестоимость входит формула дня; в прибыль второй раз не входит.";
+    "ЗП из нарезки/сборки по дням и 4 BYN на уникальную поездку курьеру. В себестоимость входит формула дня; в прибыль второй раз не входит.";
   shell.formula = formula;
-  shell.fact = {
-    revenue: parts.revenue,
-    cost: parts.cost,
-    clean: parts.clean,
-    deliveries: formula.N,
-    raw: parts.S,
-    wage: statsKopeckD1_(parts.cost - parts.S - parts.pack)
-  };
-  shell.month = {
-    revenue: parts.revenue,
-    cost: parts.cost,
-    clean: parts.clean,
-    deliveries: formula.N
-  };
   try {
     shell.staff = await buildStatsStaffWagesD1_(env, monthKey);
   } catch (eSt) {
@@ -19903,6 +20083,21 @@ async function buildStatsFromD1_(params, env) {
   let staffCost = 0;
   for (let i = 0; i < shell.staff.length; i++) staffCost += Number(shell.staff[i].wage) || 0;
   shell.staffCost = statsKopeckD1_(staffCost);
+  // GB-50: fact.wage = реальные начисления (нарезка+сборка+уник. поездки), не NaN из parts.pack
+  shell.fact = {
+    revenue: parts.revenue,
+    cost: parts.cost,
+    clean: parts.clean,
+    deliveries: formula.N,
+    raw: parts.S,
+    wage: shell.staffCost
+  };
+  shell.month = {
+    revenue: parts.revenue,
+    cost: parts.cost,
+    clean: parts.clean,
+    deliveries: formula.N
+  };
   shell.cachedAt = new Date().toISOString();
   return shell;
 }

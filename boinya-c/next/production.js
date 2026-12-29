@@ -2628,6 +2628,8 @@
       if (cour && cour._date) body.date = cour._date;
       if (client.matchKey) body.matchKey = client.matchKey;
       if (client.phone) body.phone = client.phone;
+      // GB-50: order_id в deliveries — одна строка на заказ
+      if (client.orderId || client.id) body.orderId = String(client.orderId || client.id);
       var logic = root.BoinyaWeekLogic;
       var mail = (logic && logic.courierMailMethod && logic.courierMailMethod(client)) || client.mailMethod || "";
       if (mail) body.mail = mail;
@@ -2693,6 +2695,8 @@
       if (cour && cour._date) body.date = cour._date;
       if (client.matchKey) body.matchKey = client.matchKey;
       if (client.phone) body.phone = client.phone;
+      // GB-50: order_id в deliveries — одна строка на заказ
+      if (client.orderId || client.id) body.orderId = String(client.orderId || client.id);
       var delRes = await api().apiPost(body);
       if (!delRes || (delRes.status !== "success" && delRes.status !== "sent_opaque")) throw new Error("save");
     } catch (e) {

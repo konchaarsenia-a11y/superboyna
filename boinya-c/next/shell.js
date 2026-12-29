@@ -279,6 +279,11 @@
     actHandler = fn;
   }
 
+  // GB-50: чтобы week.js мог временно перехватить data-act и вернуть app-handler
+  function getHandler() {
+    return actHandler;
+  }
+
   var fitGen = 0;
   function fitHeaderTitle() {
     var gen = ++fitGen;
@@ -1363,6 +1368,7 @@
     scrollTop: scrollTop,
     syncKeyboard: syncKeyboard,
     setHandler: setHandler,
+    getHandler: getHandler,
     chrome: chrome,
     main: main,
     dock: dock,

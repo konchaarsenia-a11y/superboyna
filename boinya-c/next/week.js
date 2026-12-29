@@ -1243,6 +1243,114 @@
     })();
   }
 
+  /* GB-50: перед закрытием — назначить нарезчика/сборщика на дни с работой, без ухода в Ещё. */
+  function ensureWeekStaffAssigned_(gapsRes) {
+    var gaps = (gapsRes && gapsRes.gaps) || [];
+    var people = (gapsRes && gapsRes.people) || [];
+    if (!gaps.length) return Promise.resolve(true);
+    function optsHtml() {
+      var html = '<option value="">не выбран</option>';
+      people.forEach(function (p) {
+        if (!p || !p.id) return;
+        html += '<option value="' + esc(String(p.id)) + '">' + esc(p.name || p.id) + "</option>";
+      });
+      return html;
+    }
+    var rows = gaps.map(function (g, i) {
+      return '<p class="b-lbl" style="margin-top:10px">' + esc(shortDay(g.day) + " · " + (g.label || g.role)) + "</p>" +
+        '<label class="b-field"><select class="b-field__input" data-gap-i="' + i + '">' + optsHtml() + "</select></label>";
+    }).join("");
+    return new Promise(function (resolve) {
+      var settled = false;
+      function done(v) {
+        if (settled) return;
+        settled = true;
+        resolve(!!v);
+      }
+      var shell = sh();
+      var prev = shell.getHandler ? shell.getHandler() : null;
+      function restore() {
+        if (shell.setHandler) shell.setHandler(prev);
+      }
+      shell.openSheet({
+        title: "Кто работал на неделе",
+        html:
+          '<p class="b-note" style="color:var(--b-text);margin:0 0 8px">Есть дни с нарезкой или доставками без назначенного сотрудника. Выберите всех — иначе неделю закрыть нельзя.</p>' +
+          rows +
+          '<button class="b-btn b-btn--main" type="button" data-act="wk-staff-ok" style="margin-top:14px">Сохранить и продолжить</button>' +
+          '<button class="b-btn b-btn--sec" type="button" data-act="wk-staff-no" style="margin-top:8px">Отмена</button>',
+        onClose: function (how) {
+          restore();
+          // ok/no уже вызвали done; крестик — отмена
+          if (how !== "ok" && how !== "no") done(false);
+        }
+      });
+      var wrap = function (act) {
+        if (act === "wk-staff-no") {
+          restore();
+          shell.closeTop("no");
+          done(false);
+          return;
+        }
+        if (act !== "wk-staff-ok") return;
+        var box = document.getElementById("nxScrim") || document;
+        var picks = [];
+        var missing = false;
+        gaps.forEach(function (g, i) {
+          var sel = box.querySelector('select[data-gap-i="' + i + '"]');
+          var id = sel ? String(sel.value || "").trim() : "";
+          if (!id) { missing = true; return; }
+          var name = "";
+          people.forEach(function (p) { if (String(p.id) === id) name = p.name || id; });
+          picks.push({ gap: g, id: id, name: name });
+        });
+        if (missing) {
+          shell.toast("Выберите сотрудника для каждого дня");
+          return;
+        }
+        (async function () {
+          for (var pi = 0; pi < picks.length; pi++) {
+            var p = picks[pi];
+            var body = { telegramId: tid() };
+            if (p.gap.role === "assembler") {
+              body.action = "saveAssemblyAssembler";
+              body.day = p.gap.day;
+              body.iso = p.gap.iso;
+              body.assemblerId = p.id;
+              body.assemblerName = p.name;
+            } else {
+              body.action = "saveCuttingCutter";
+              body.day = p.gap.day;
+              body.iso = p.gap.iso;
+              body.cutterId = p.id;
+              body.cutterName = p.name;
+              body.G = "0";
+              body.P = "0";
+              body.N = "0";
+            }
+            try {
+              var res = await api().apiPost(body);
+              if (!res || res.status !== "success") throw new Error("save");
+            } catch (eSave) {
+              shell.toast("Не сохранилось: " + (p.gap.day || ""));
+              return;
+            }
+          }
+          restore();
+          shell.closeTop("ok");
+          done(true);
+        })();
+      };
+      shell.setHandler(function (act, node, e) {
+        if (act === "wk-staff-ok" || act === "wk-staff-no") {
+          wrap(act);
+          return;
+        }
+        if (prev) prev(act, node, e);
+      });
+    });
+  }
+
   async function runFinish() {
     // orders-pack2: #25
     if (!canFinishWeek()) { sh().toast("Нет доступа завершать неделю"); return; }
@@ -1263,6 +1371,15 @@
         return;
       }
     } catch (eLs) {}
+    // GB-50: нельзя закрыть неделю, пока не назначены нарезчик/сборщик на дни с работой
+    var gapsRes = null;
+    try {
+      gapsRes = await api().apiGet({ action: "getWeekStaffGaps", telegramId: tid(), _: String(Date.now()) }, { timeoutMs: 20000, cacheTtlMs: 0 });
+    } catch (eGaps) { gapsRes = null; }
+    if (gapsRes && gapsRes.status === "success" && Array.isArray(gapsRes.gaps) && gapsRes.gaps.length) {
+      var staffOk = await ensureWeekStaffAssigned_(gapsRes);
+      if (!staffOk) { finish.end(); return; }
+    }
     var ok = await sh().confirm({
       title: "Закрыть неделю",
       text: "Даты +7. Слоты прошедшей недели уйдут в архив, заказы и подписки останутся. «Будущая неделя» станет понедельником. Отменить будет нельзя.",
