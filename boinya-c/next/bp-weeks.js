@@ -116,6 +116,8 @@
     var mk = w.match(/\[BPKIND:(free|cost)\]/i);
     var md = w.match(/\[BPDONE:([^\]]+)\]/i);
     var mn = w.match(/\[BPNOTIFIED:([^\]]+)\]/i);
+    // GB-50: источник клиента для CAC
+    var ma = w.match(/\[ACQUIRE:([^\]]+)\]/i);
     var out = mo ? String(mo[1]).toLowerCase() : "";
     if (out === "week2") out = "extend";
     return {
@@ -124,7 +126,8 @@
       bpOutcome: out,
       bpKind: mk ? String(mk[1]).toLowerCase() : "",
       bpDoneAt: md ? String(md[1]).trim() : "",
-      bpRefuseNotifiedAt: mn ? String(mn[1]).trim() : ""
+      bpRefuseNotifiedAt: mn ? String(mn[1]).trim() : "",
+      acquireSource: ma ? String(ma[1]).trim() : ""
     };
   }
 
@@ -135,6 +138,7 @@
       .replace(/\[BPKIND:[^\]]*\]/gi, "")
       .replace(/\[BPDONE:[^\]]*\]/gi, "")
       .replace(/\[BPNOTIFIED:[^\]]*\]/gi, "")
+      .replace(/\[ACQUIRE:[^\]]*\]/gi, "")
       .replace(/\s+/g, " ")
       .trim();
   }
@@ -153,12 +157,15 @@
     if (meta.bpDoneAt != null) doneAt = String(meta.bpDoneAt || "").trim();
     var notified = parsed.bpRefuseNotifiedAt;
     if (meta.bpRefuseNotifiedAt != null) notified = String(meta.bpRefuseNotifiedAt || "").trim();
+    var acquire = parsed.acquireSource || "";
+    if (meta.acquireSource != null) acquire = String(meta.acquireSource || "").trim();
     var tags = "";
     if (weeks === 1 || weeks === 2) tags += "[BPW:" + weeks + "]";
     if (outcome) tags += "[BPOUT:" + outcome + "]";
     if (kind) tags += "[BPKIND:" + kind + "]";
     if (doneAt) tags += "[BPDONE:" + doneAt + "]";
     if (notified) tags += "[BPNOTIFIED:" + notified + "]";
+    if (acquire) tags += "[ACQUIRE:" + acquire + "]";
     return (base + (base && tags ? " " : "") + tags).trim();
   }
 

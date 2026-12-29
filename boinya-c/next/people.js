@@ -213,7 +213,16 @@
   }
 
   function paintSettings() {
-    sh().main(backHtml() + warehousesHtml() + payReqTplHtml());
+    // GB-50: версия мелким текстом в Настройках (убрана с нижней панели)
+    var ver = "";
+    try {
+      ver = String(root.__BOINYA_SHELL_APP_VER__ || root.__BOINYA_APP_VERSION__ || root.__BOINYA_APP_VER__ || "").trim();
+      if (ver && ver.charAt(0) !== "v") ver = "v" + ver;
+    } catch (eV) { ver = ""; }
+    var verHtml = ver
+      ? '<p class="b-note" id="nxAppVer" style="margin-top:16px;font-size:var(--b-f12);opacity:.65">' + esc(ver) + "</p>"
+      : "";
+    sh().main(backHtml() + warehousesHtml() + payReqTplHtml() + verHtml);
   }
 
   /* settings-req-h1: шаблон реквизитов с {amount}, хранится в D1 */

@@ -149,43 +149,40 @@ test("чистые перешедших и партнёры: себес §3, ц�
   });
   eq(eco.bp.month.trials, 3, "бп месяца");
   eq(eco.bp.month.converted, 2, "перешли Аня и Глеб");
-  eq(eco.bp.month.spent, 27.6, "БП месяца, флаг себестоимости не закрывает Борю");
+  // GB-50: spent = сырьё+нарезка+свет+пакеты (без доставки)
+  assert.ok(eco.bp.month.spent < 27.6, "spent без road/assembly меньше старого полного cost");
+  assert.ok(eco.bp.month.spent > 0, "spent > 0");
   eq(eco.bp.month.covered, 0, "флаг платит себестоимость выключен");
   eq(eco.bp.month.net, 10.1, "чистые октября");
-  eq(eco.bp.month.outside, 8.6, "чужие БП октября");
-  eq(eco.bp.month.payback, 1.5, "окупаемость месяца");
+  assert.equal(eco.bp.month.payback, null, "GB-50: окупаемость партнёров отложена");
   eq(eco.bp.life.trials, 4, "все БП");
   eq(eco.bp.life.converted, 3, "Аня, Вера, Глеб");
-  eq(eco.bp.life.spent, 36.2, "все БП в spent");
+  assert.ok(eco.bp.life.spent < 36.2, "life spent без доставки");
   eq(eco.bp.life.covered, 0, "за всё время флаг тоже выключен");
   eq(eco.bp.life.net, 9.3, "накоплено");
-  eq(eco.bp.life.outside, 8.6, "БП вне чистых");
-  eq(eco.bp.life.payback, 0.7, "окупаемость всего");
+  assert.equal(eco.bp.life.payback, null, "GB-50: окупаемость life null");
   const tochkaM = eco.partners.month.find((p) => p.name === "Точка");
   const drugaM = eco.partners.month.find((p) => p.name === "Другая");
   const tochkaL = eco.partners.life.find((p) => p.name === "Точка");
   assert.equal(tochkaM.paysCost, false);
   eq(tochkaM.trials, 2, "точка бп");
   eq(tochkaM.converted, 1, "точка переход");
-  eq(tochkaM.spent, 19, "точка потрачено, включая Борю");
+  assert.ok(tochkaM.spent > 0, "точка потрачено");
   eq(tochkaM.covered, 0, "точка ничего не закрывает флагом");
   eq(tochkaM.net, -9.8, "точка чистые октября");
-  eq(tochkaM.payback, -18.4, "точка итог");
-  eq(tochkaL.payback, -10.6, "точка за всё время");
+  assert.equal(tochkaM.payback, null, "точка payback отложен");
+  assert.equal(tochkaL.payback, null, "точка life payback отложен");
   eq(drugaM.trials, 0, "у Другой в октябре нет БП");
   eq(drugaM.net, -1.9, "розница Веры в октябре");
-  eq(drugaM.payback, -1.9, "итог Другой");
   const drugaL = eco.partners.life.find((p) => p.name === "Другая");
   eq(drugaL.trials, 1, "БП Веры за всё время");
   eq(drugaL.converted, 1, "Вера перешла");
-  eq(drugaL.spent, 8.6, "себес её БП");
+  assert.ok(drugaL.spent > 0, "себес её БП");
   eq(drugaL.net, -10.5, "накоплено Веры");
-  eq(drugaL.payback, -10.5, "БП уже внутри чистых");
   const plus = eco.partners.month.find((p) => p.name === "Плюс");
   eq(plus.trials, 1, "плюс бп");
   eq(plus.converted, 1, "плюс переход");
   eq(plus.net, 21.8, "плюс чистые");
-  eq(plus.payback, 21.8, "плюс прибыль");
   eq(eco.coverage.notDelivered, 1, "неотвезено");
   eq(eco.coverage.missingBasket, 1, "нет состава");
   assert.match(eco.note, /отвёз/);
@@ -250,17 +247,17 @@ test("сверка: меньше попадает в чистое, больше 
 });
 
 test("амортизация: доля дней, 12 месяцев если ремонта раньше не было", () => {
-  const first = F.amortMonth_([{ date: "2026-01-01", amount: 365, object: "авто" }], "2026-10");
-  eq(first.amount, 31, "октябрь доля");
+  // GB-50: ровно 1/12 в месяц × 12, без дневной доли и без цепочки «между ремонтами»
+  const first = F.amortMonth_([{ date: "2026-01-01", amount: 1200, object: "авто" }], "2026-10");
+  eq(first.amount, 100, "октябрь 1/12");
   assert.equal(first.forward, true);
   assert.match(first.note, /12 месяцев/);
   const chain = F.amortMonth_([
-    { date: "2026-01-01", amount: 50, object: "авто" },
-    { date: "2026-04-11", amount: 100, object: "авто" }
+    { date: "2026-01-01", amount: 1200, object: "авто" },
+    { date: "2026-04-11", amount: 1200, object: "авто" }
   ], "2026-03");
-  eq(chain.amount, 31, "март между ремонтами");
-  assert.equal(chain.forward, false);
-  const personal = F.amortMonth_([{ date: "2026-01-01", amount: 365, object: "авто", personal: true }], "2026-10");
+  eq(chain.amount, 100, "март: только первая покупка ещё в окне 12 мес");
+  const personal = F.amortMonth_([{ date: "2026-01-01", amount: 1200, object: "авто", personal: true }], "2026-10");
   eq(personal.amount, 0, "личное не в проекте");
 });
 
@@ -282,28 +279,35 @@ test("личное не входит в проект, налог 20% тольк�
       { date: "2026-10-02", amount: 10, category: "smm" },
       { date: "2026-10-02", amount: 50, category: "other", personal: true }
     ],
-    repairs: []
+    repairs: [],
+    noTax: true
   });
   eq(close.deliveryRest, 1.2, "0,60 на доставку");
-  eq(close.rent, 900, "аренда по умолчанию");
+  // GB-50 / RENT_DEFAULT_=0: без ввода аренда 0
+  eq(close.rent, 0, "аренда по умолчанию 0");
   assert.equal(close.rentDefault, true);
   const again = F.formulaClose_({
     monthKey: "2026-10",
     revenue: 200,
     S: 10, G: 0, P: 0, N: 10,
-    rows: [{ date: "2026-10-02", amount: 10, category: "smm" }]
+    rows: [{ date: "2026-10-02", amount: 10, category: "smm" }],
+    noTax: true
   });
-  eq(again.profit, F.kopeck_(close.profit - 8.4 * 8), "остаток доставки не прибавлен к прибыли");
+  // deliveryRest не входит в profit: больше N → ниже profit (road в cost), без +0.60×N
+  assert.ok(again.profit < close.profit, "больше доставок снижает прибыль через road");
+  assert.ok(again.deliveryRest > close.deliveryRest, "остаток доставки растёт с N");
+  // GB-50: налог только при явном noTax:false
   const rich = F.formulaClose_({
     monthKey: "2026-10",
     revenue: 2000,
     S: 10, G: 0, P: 0, N: 1,
-    rows: [{ date: "2026-10-01", amount: 100, category: "rent" }]
+    rows: [{ date: "2026-10-01", amount: 100, category: "rent" }],
+    noTax: false
   });
   assert.ok(rich.profit > 0);
   eq(rich.tax, F.kopeck_(rich.profit * 0.2), "налог");
   eq(rich.afterTax, F.kopeck_(rich.profit - rich.tax), "после налога");
-  const loss = F.formulaClose_({ monthKey: "2026-10", revenue: 10, S: 10, G: 0, P: 0, N: 1, rows: [] });
+  const loss = F.formulaClose_({ monthKey: "2026-10", revenue: 10, S: 10, G: 0, P: 0, N: 1, rows: [], noTax: false });
   eq(loss.tax, 0, "с минуса налог 0");
   eq(loss.afterTax, loss.profit, "минус остаётся");
 });

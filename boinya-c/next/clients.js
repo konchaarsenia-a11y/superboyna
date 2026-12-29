@@ -740,6 +740,7 @@
 
   function bpForm() {
     /* t516u-clients #10: бесплатный / по себесу; без пожеланий; опросник +4 дня. */
+    /* GB-50: источник клиента для CAC */
     return '<article class="b-card" style="margin-top:12px">' +
       '<p class="b-lbl">Новый клиент БП</p>' +
       field("cxBpNick", "", "Ник") +
@@ -747,6 +748,13 @@
       '<button type="button" class="b-seg__item b-seg__item--on" data-act="cl-bp-kind" data-k="free">Бесплатный</button>' +
       '<button type="button" class="b-seg__item" data-act="cl-bp-kind" data-k="cost">По себестоимости</button></div>' +
       '<input type="hidden" id="cxBpKind" value="free">' +
+      '<p class="b-lbl">Источник</p><label class="b-field"><select class="b-field__input" id="cxBpSource">' +
+      '<option value="">не выбран</option>' +
+      '<option value="Реклама">Реклама</option>' +
+      '<option value="Instagram без рекламы">Instagram без рекламы</option>' +
+      '<option value="Сарафан">Сарафан</option>' +
+      '<option value="Партнёр">Партнёр</option>' +
+      "</select></label>" +
       '<p class="b-lbl">Дата опросника</p>' + field("cxBpDate", ymdPlusDaysLocal_("", 4), "", 'type="date"') +
       '<p class="b-lbl">Менеджер</p><label class="b-field"><select class="b-field__input" id="cxBpOwner" data-k="cxBpOwner">' + ownerOptions("") + "</select></label>" +
       field("cxBpAddress", "", "Адрес") +
@@ -1009,6 +1017,13 @@
       var wkLab = W() ? W().statusLabel(c.bpWeeks, c.bpOutcome, c.bpKind) : "";
       if (wkLab) subFields += '<p class="b-lbl">Итог</p><p class="b-note">' + esc(wkLab) + "</p>";
       if (c.bpKind) subFields += '<p class="b-lbl">Тип БП</p><p class="b-note">' + esc(c.bpKind === "cost" ? "по себестоимости" : "бесплатный") + "</p>";
+      // GB-50: источник для CAC
+      subFields += '<p class="b-lbl">Источник</p><label class="b-field"><select class="b-field__input" id="cxAcquireSource">' +
+        '<option value="">не выбран</option>' +
+        ["Реклама", "Instagram без рекламы", "Сарафан", "Партнёр"].map(function (opt) {
+          return '<option value="' + esc(opt) + '"' + (String(c.acquireSource || "") === opt ? " selected" : "") + ">" + esc(opt) + "</option>";
+        }).join("") +
+        "</select></label>";
       subFields += '<p class="b-lbl">Дата опросника</p>' + field("cxSvF", c.surveyFinalDue || c.surveyBp2Due || "", "", 'type="date"');
     }
     html += groupBox("Подписка", subFields);
@@ -2456,6 +2471,8 @@
       card.bpWeeksSet = true;
       if (!card.bpOutcome && parsedBp.bpOutcome) card.bpOutcome = parsedBp.bpOutcome;
       if (parsedBp.bpKind) card.bpKind = parsedBp.bpKind;
+      // GB-50: источник с тега wishes
+      if (parsedBp.acquireSource) card.acquireSource = parsedBp.acquireSource;
     }
     if (res.bpWeeksSet === true || res.bpWeeksSet === "1" || res.bpWeeksSet === 1) {
       card.bpWeeksSet = true;
@@ -2589,6 +2606,10 @@
       body.bpOutcome = card.bpOutcome || "";
       body.bpKind = card.bpKind || "";
       body.bpDoneAt = card.bpDoneAt || "";
+      // GB-50: источник с карточки
+      var acqEl = document.getElementById("cxAcquireSource");
+      if (acqEl) card.acquireSource = String(acqEl.value || "").trim();
+      body.acquireSource = card.acquireSource || "";
       if (W() && W().stampWishes) {
         body.wishes = W().stampWishes(wishes || "", {
           bpWeeks: card.bpWeeksSet ? card.bpWeeks : undefined,
@@ -3110,6 +3131,8 @@
     if (W() && W().stampWishes) wishes = W().stampWishes("", { bpWeeks: 1, bpKind: bpKind });
     var address = (document.getElementById("cxBpAddress") || {}).value || "";
     var phone = (document.getElementById("cxBpPhone") || {}).value || "";
+    // GB-50: источник клиента → meta.acquireSource
+    var acquireSource = String((document.getElementById("cxBpSource") || {}).value || "").trim();
     var payload = {
       action: "ensureBpFromOrder",
       nick: nick,
@@ -3131,7 +3154,8 @@
       basket: "[]",
       bpWeeks: "1",
       bpKind: bpKind,
-      skipPpRemind: "1"
+      skipPpRemind: "1",
+      acquireSource: acquireSource
     };
     var res = await api().apiGet(payload, { timeoutMs: 60000, cacheTtlMs: 0 });
     if (!res || (res.status !== "success" && res.status !== "accepted")) { sh().toast("Не создалось: " + ((res && res.message) || "нет ответа")); return; }
@@ -3151,7 +3175,8 @@
       wishes: wishes,
       ownerTelegramId: ownerId,
       ownerName: ownerName,
-      surveyFinalDue: surveyDate
+      surveyFinalDue: surveyDate,
+      acquireSource: acquireSource
     });
     sh().toast("Клиент БП сохранён");
     showBpForm = false;

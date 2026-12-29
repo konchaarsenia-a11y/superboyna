@@ -243,11 +243,17 @@
     };
   }
 
+  /* GB-50: себес БП без доставки = сырьё + нарезка + свет + пакеты (без road/assembly). */
+  function bpSpentParts_(agg) {
+    var p = formulaParts_(agg);
+    return kopeck_(p.raw + p.cut + p.light + p.pack);
+  }
+
   function finishBucket_(bucket) {
     var netCost = formulaParts_(bucket.net).cost;
     var net = kopeck_(bucket.net.revenue - netCost);
-    var spent = formulaParts_(bucket.spent).cost;
-    var inNet = formulaParts_(bucket.bpInNet).cost;
+    var spent = bpSpentParts_(bucket.spent);
+    var inNet = bpSpentParts_(bucket.bpInNet);
     var outside = kopeck_(spent - inNet);
     return {
       trials: Object.keys(bucket.trials).length,
@@ -255,8 +261,9 @@
       spent: spent,
       net: net,
       outside: outside,
-      payback: kopeck_(net - outside),
-      covered: formulaParts_(bucket.covered).cost,
+      // GB-50: окупаемость партнёров не считаем (отложено)
+      payback: null,
+      covered: bpSpentParts_(bucket.covered),
       missingBasket: bucket.net.missingBasket
     };
   }
@@ -960,9 +967,8 @@
     var mk = String(monthKey || "").slice(0, 7);
     var out = { amount: 0, forward: false, note: "" };
     if (!/^\d{4}-\d{2}$/.test(mk)) return out;
-    var from = mk + "-01";
-    var to = addMonthsIso_(from, 1);
-    var groups = {};
+    // GB-50: ровно 1/12 в каждый из 12 календарных месяцев начиная с месяца покупки
+    var sum = 0;
     var i;
     for (i = 0; i < (repairs || []).length; i++) {
       var r = repairs[i] || {};
@@ -970,37 +976,15 @@
       var date = String(r.date || "").slice(0, 10);
       var amount = num_(r.amount);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !(amount > 0)) continue;
-      var obj = String(r.object || r.comment || "общее").trim().toLowerCase() || "общее";
-      if (!groups[obj]) groups[obj] = [];
-      groups[obj].push({ date: date, amount: amount });
-    }
-    var keys = Object.keys(groups);
-    var sum = 0;
-    var forward = false;
-    for (i = 0; i < keys.length; i++) {
-      var g = groups[keys[i]].sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
-      var spans = [];
-      if (g.length === 1) {
-        spans.push({ start: g[0].date, end: addMonthsIso_(g[0].date, 12), amount: g[0].amount, forward: true });
-      } else {
-        var gi;
-        for (gi = 1; gi < g.length; gi++) {
-          spans.push({ start: g[gi - 1].date, end: g[gi].date, amount: g[gi].amount, forward: false });
-        }
-      }
-      var si;
-      for (si = 0; si < spans.length; si++) {
-        var spanDays = daysBetween_(spans[si].start, spans[si].end);
-        if (spanDays < 1) spanDays = 1;
-        var hit = overlapDays_(spans[si].start, spans[si].end, from, to);
-        if (!(hit > 0)) continue;
-        sum += (spans[si].amount / spanDays) * hit;
-        if (spans[si].forward) forward = true;
-      }
+      var startMk = date.slice(0, 7);
+      var endMk = addMonthsIso_(date, 12).slice(0, 7);
+      // месяцы [startMk, endMk): 12 штук; endMk не включаем
+      if (mk < startMk || mk >= endMk) continue;
+      sum += amount / 12;
     }
     out.amount = kopeck_(sum);
-    out.forward = forward;
-    if (forward) out.note = "Нет прошлого ремонта, сумма разложена на 12 месяцев вперёд";
+    out.forward = true;
+    out.note = "Каждая покупка списывается по 1/12 в течение 12 месяцев";
     return out;
   }
 
@@ -1050,32 +1034,75 @@
       rentEntered = true;
       rent = kopeck_(input.setupRent);
     }
+    // GB-50: счета stats_month_money как в formulaMonth_ (свет/пакеты заменяют план, остальное вычитается)
+    var lightBill = bill_(input.lightBill);
+    var packBill = bill_(input.packBill);
+    var amortBill = bill_(input.amortBill != null ? input.amortBill : input.setupAmort);
+    var smmBill = bill_(input.smmBill != null ? input.smmBill : input.smm);
+    var otherBill = bill_(input.otherBill != null ? input.otherBill : input.other);
+    if (amortBill.entered) amort = { amount: amortBill.value, forward: false, note: "Счёт амортизации за месяц" };
+    var lightGap = lightBill.entered ? kopeck_(lightBill.value - parts.light) : 0;
+    var packGap = packBill.entered ? kopeck_(packBill.value - parts.pack) : 0;
     var spec = [
       ["light", "свет", parts.light],
       ["raw", "сырьё", parts.raw],
       ["pack", "пакеты", parts.pack],
       ["wage", "зарплаты", parts.wage],
-      ["fuel", "заправки", parts.road],
-      ["amort", "амортизацию", amort.amount]
+      ["fuel", "заправки", parts.road]
+      // GB-50: amort не в reconcile — только 1/12, без полного списания в месяц оплаты
     ];
     var recon = [];
     var gapSum = 0;
     var si;
     for (si = 0; si < spec.length; si++) {
       var key = spec[si][0];
+      // если есть счёт за свет/пакеты — сверку по формуле пропускаем (счёт уже в lightGap/packGap)
+      if (key === "light" && lightBill.entered) {
+        recon.push({ key: key, state: "bill", allowance: parts.light, paid: lightBill.value, gap: 0, text: "" });
+        continue;
+      }
+      if (key === "pack" && packBill.entered) {
+        recon.push({ key: key, state: "bill", allowance: parts.pack, paid: packBill.value, gap: 0, text: "" });
+        continue;
+      }
       var row = reconcile_(spec[si][2], bucket.paid[key], bucket.entered[key], spec[si][1]);
       row.key = key;
       recon.push(row);
-      if (key !== "amort") gapSum = kopeck_(gapSum + row.gap);
+      gapSum = kopeck_(gapSum + row.gap);
     }
-    var amortRow = recon[recon.length - 1];
     var projectSum = kopeck_(bucket.project.coupon + bucket.project.tool + bucket.project.smm + bucket.project.other);
-    var profit = kopeck_(gross - rent + gapSum - projectSum - amort.amount + amortRow.gap);
-    /* GB-41: noTax → налог 0, afterTax = profit; иначе 20%. */
-    var noTax = !!(input.noTax || input.no_tax);
+    if (smmBill.entered) {
+      projectSum = kopeck_(projectSum - bucket.project.smm + smmBill.value);
+      bucket.project.smm = smmBill.value;
+    }
+    if (otherBill.entered) {
+      projectSum = kopeck_(projectSum - bucket.project.other + otherBill.value);
+      bucket.project.other = otherBill.value;
+    }
+    // GB-50 п.6: пропорция для неполного периода
+    var periodFactor = 1;
+    if (input.periodDays != null && input.monthDays != null) {
+      var pd = Number(input.periodDays) || 0;
+      var md = Number(input.monthDays) || 0;
+      if (pd > 0 && md > 0 && pd < md) periodFactor = pd / md;
+    }
+    var rentAdj = kopeck_(rent * periodFactor);
+    var amortAdj = kopeck_(amort.amount * periodFactor);
+    var projectAdj = kopeck_(projectSum * periodFactor);
+    var lightGapAdj = kopeck_(lightGap * periodFactor);
+    var packGapAdj = kopeck_(packGap * periodFactor);
+    var profit = kopeck_(gross - rentAdj + gapSum - projectAdj - amortAdj - lightGapAdj - packGapAdj);
+    // GB-50: реклама ДО налога
+    var ads = kopeck_(input.adsAmount || 0);
+    if (periodFactor < 1) ads = kopeck_(ads * periodFactor);
+    var profitBeforeTax = kopeck_(profit - ads);
+    // GB-50: налог 0% по умолчанию; 20% только если флаг выключен (noTax=false явно)
+    var noTax = input.noTax != null || input.no_tax != null
+      ? !!(input.noTax || input.no_tax)
+      : true;
     var taxRate = noTax ? 0 : TAX_RATE_;
-    var tax = !noTax && profit > 0 ? kopeck_(profit * TAX_RATE_) : 0;
-    var afterTax = noTax ? profit : kopeck_(profit - tax);
+    var tax = !noTax && profitBeforeTax > 0 ? kopeck_(profitBeforeTax * TAX_RATE_) : 0;
+    var afterTax = noTax ? profitBeforeTax : kopeck_(profitBeforeTax - tax);
     return {
       revenue: revenue,
       gross: gross,
@@ -1089,20 +1116,23 @@
       wage: parts.wage,
       N: parts.N,
       deliveryRest: deliveryRest,
-      rent: rent,
+      rent: rentAdj,
       rentDefault: !rentEntered,
       recon: recon,
       project: bucket.project,
-      projectSum: projectSum,
-      amort: amort.amount,
+      projectSum: projectAdj,
+      amort: amortAdj,
       amortNote: amort.note,
       amortForward: amort.forward,
-      profit: profit,
+      ads: ads,
+      profit: profitBeforeTax,
+      profitBeforeAds: profit,
       noTax: noTax,
       taxRate: taxRate,
       tax: tax,
       taxLabel: noTax ? "не облагается" : "",
-      afterTax: afterTax
+      afterTax: afterTax,
+      periodFactor: periodFactor
     };
   }
 
