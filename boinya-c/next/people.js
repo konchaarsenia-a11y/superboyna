@@ -19,6 +19,7 @@
   var wageById = {};
   var wageMode = "";
   var wageSeq = 0;
+  var staffGaps = []; /* GB-50: дни без нарезчика/сборщика — красным у ЗП */
   var roleSeq = 0;
   var cutPrep = { day: "", lines: [], tried: false };
   var whMsg = "";
@@ -356,12 +357,23 @@
     var wageNote = wageMode === "days"
       ? "Сумма по дням нарезки, каждому кто резал."
       : "Отдельной ЗП курьера в формуле нет. Сумма месяца у нарезчика-сборщика.";
+    // GB-50: дни без назначения — красным рядом с ЗП
+    var gapHtml = "";
+    if (staffGaps && staffGaps.length) {
+      gapHtml = '<p class="b-note" style="color:var(--b-danger,#c0392b);margin-top:8px">' +
+        staffGaps.map(function (g) {
+          var short = ({ Понедельник: "Пн", Вторник: "Вт", Среда: "Ср", Четверг: "Чт", Пятница: "Пт", Суббота: "Сб", Воскресенье: "Вс" })[g.day] || g.day;
+          return esc(short + " · " + (g.label || g.role));
+        }).join("<br>") +
+        "</p>";
+    }
     // hot-fix: длинный b-note → ?
     return '<p class="b-lbl">Зарплата на производстве <button type="button" class="nx-help-btn" data-act="nx-help" data-help="p-wage" aria-label="Справка">?</button></p><article class="b-card">' +
       '<p class="b-lbl">Месяц</p><label class="b-field"><input class="b-field__input" id="nxRoleMonth" type="month" value="' + esc(month) + '"></label>' +
       '<p class="b-lbl">Нарезчик-сборщик</p><label class="b-field"><select class="b-field__input" id="nxRoleCutter">' + opts(cutter) + "</select></label>" +
       '<p class="b-lbl">Курьер</p><label class="b-field"><select class="b-field__input" id="nxRoleCourier">' + opts(courier) + "</select></label>" +
       '<p class="b-lbl">ЗП за месяц</p><p class="b-note" id="nxWageSum" style="color:var(--b-text)">' + esc(wageText) + "</p>" +
+      gapHtml +
       '<p class="b-note">' + esc(wageNote) + "</p>" +
       '<div class="nx-actions" style="margin-top:8px"><button type="button" class="b-btn b-btn--main" data-act="p-roles">Сохранить</button></div></article>';
   }
@@ -419,6 +431,18 @@
     wageAmount = null;
     wageById = {};
     wageMode = "";
+    staffGaps = [];
+    // GB-50: подсветка дней без нарезчика/сборщика у ЗП
+    try {
+      var gapsRes = await api().apiGet({
+        action: "getWeekStaffGaps",
+        telegramId: tid(),
+        _: String(Date.now())
+      }, { timeoutMs: 12000, cacheTtlMs: 0 });
+      if (seq === wageSeq && gapsRes && gapsRes.status === "success" && Array.isArray(gapsRes.gaps)) {
+        staffGaps = gapsRes.gaps;
+      }
+    } catch (eGaps) {}
     var listed = null;
     try {
       listed = await api().apiGet({

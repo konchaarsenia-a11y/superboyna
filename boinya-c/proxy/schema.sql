@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS deliveries (
   match_key TEXT NOT NULL,
   delivered INTEGER DEFAULT 0,
   updated_at TEXT NOT NULL,
+  order_id TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (date_iso, match_key)
 );
 
