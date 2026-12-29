@@ -386,7 +386,7 @@
     if (Number(bpInfo.toPp) > 0) html += line("Перешёл в ПП", String(bpInfo.toPp));
     if (Number(bpInfo.doneWeek) > 0) html += line("Завершён", String(bpInfo.doneWeek));
     if (econ && econ.note) html += '<p class="b-note">' + esc(econ.note) + "</p>";
-    else html += '<p class="b-note">Чистые и окупаемость появятся, когда бэкенд пришлёт состав доставок. Пока их нет, это не ноль.</p>';
+    else html += '<p class="b-note">Чистые появятся, когда бэкенд пришлёт состав доставок. Пока их нет, это не ноль.</p>';
     html += "</article>";
 
     html += '<article class="b-card" style="margin-top:12px"><p class="b-lbl" style="margin-top:0">Партнёры</p>';
@@ -410,7 +410,7 @@
       html += line(p.name || "Точка", convText(p.conv));
       html += line("Потрачено", moneyText(p.spent));
       html += line("Чистые с перешедших", moneyText(p.net));
-      html += line(Number(p.payback) < 0 ? "Убыток" : "Прибыль", moneyText(p.payback));
+      // GB-50: строку «Прибыль/Убыток» точки убрали, она бралась из отложенной окупаемости и всегда была пустой
       if (p.paysCost && Number(p.covered) > 0) html += line("Закрыла точка", moneyText(p.covered));
     }
     return html;
