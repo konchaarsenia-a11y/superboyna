@@ -105,7 +105,8 @@ test("статистика показывает ту же дорогу как в
   /* GB-41: ЗП-карточка — staff list; ставка курьера та же 4 BYN × доставки. */
   // hot-fix: пояснение уехало в HELP_DICT (кнопка ?), ставка та же
   const appSrc = fs.readFileSync(path.join(dir, "app.js"), "utf8");
-  assert.match(appSrc, /4 BYN на каждую отвезено доставку/);
+  // GB-50: ЗП за уникальную поездку, не за строку доставки
+  assert.match(appSrc, /4 BYN курьеру за каждую уникальную поездку/);
   assert.match(statsSrc, /periodRes\.staff|staffList/);
   assert.match(statsSrc, /helpBtn\(["']st-wage["']\)/);
 });
